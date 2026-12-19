@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarClock,
+  Car,
   FileText,
   Home,
   Layers,
@@ -18,11 +19,12 @@ import {
 } from 'lucide-react';
 import type { DimoraDatabase, StorageStats, UserPublic } from './types';
 import { api, setUnauthorizedHandler } from './lib/api';
-import { getTaskInfo } from './lib/format';
+import { daysUntil, getTaskInfo } from './lib/format';
 import { OverviewView, type NavSection } from './components/OverviewView';
 import { FloorPlanView } from './components/FloorPlanView';
 import { InventoriesView } from './components/InventoriesView';
 import { WarrantiesView } from './components/WarrantiesView';
+import { VehiclesView } from './components/VehiclesView';
 import { MaintenanceView } from './components/MaintenanceView';
 import { MaintainersView } from './components/MaintainersView';
 import { DocumentsView } from './components/DocumentsView';
@@ -37,6 +39,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; Icon: typeof Home }> = [
   { id: 'floorplan', label: 'Stanze e planimetrie', Icon: MapIcon },
   { id: 'inventories', label: 'Inventari', Icon: Layers },
   { id: 'warranties', label: 'Garanzie e apparati', Icon: ShieldCheck },
+  { id: 'vehicles', label: 'Automobili', Icon: Car },
   { id: 'maintenance', label: 'Manutenzioni', Icon: CalendarClock },
   { id: 'maintainers', label: 'Manutentori', Icon: Users },
   { id: 'documents', label: 'Documenti e manuali', Icon: FileText },
@@ -49,10 +52,11 @@ const SECTION_META: Record<NavSection, { title: string; subtitle: string }> = {
   floorplan: { title: 'Stanze e planimetrie', subtitle: 'Mappa interattiva dei locali con segnaposto e schede collegate.' },
   inventories: { title: 'Inventari', subtitle: 'Gestisci collezioni e oggetti di casa con campi e immagini su misura.' },
   warranties: { title: 'Garanzie ed elettrodomestici', subtitle: 'Monitoraggio scadenze, seriali, fornitori e manuali di impianti e apparati.' },
+  vehicles: { title: 'Automobili', subtitle: 'Dati auto, foto, proprietario, tagliandi, revisioni, assicurazione e storico interventi.' },
   maintenance: { title: 'Scheduler manutenzioni', subtitle: 'Scadenzario periodico con vista calendario e storico interventi.' },
   maintainers: { title: 'Rubrica manutentori', subtitle: 'Contatti diretti e note di intervento dei tecnici di fiducia.' },
   documents: { title: 'Archivio documenti e manuali', subtitle: 'Conservazione locale sicura di PDF, ricevute, certificati e planimetrie.' },
-  settings: { title: 'Impostazioni', subtitle: 'Immagine di copertina della casa, profilo abitazione e tema interfaccia.' },
+  settings: { title: 'Impostazioni', subtitle: 'Immagine di copertina della casa, profilo abitazione, notifiche e tema interfaccia.' },
   docker: { title: 'Docker e backup', subtitle: 'Archivio locale, esportazione dati e file per Ubuntu 26.04 e TrueNAS SCALE.' },
 };
 
@@ -80,6 +84,7 @@ export default function App() {
     roomFilterId?: string;
     tab?: 'plan' | 'containers';
     containerId?: string;
+    vehicleId?: string;
   }>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -197,6 +202,7 @@ export default function App() {
       roomFilterId?: string;
       tab?: 'plan' | 'containers';
       containerId?: string;
+      vehicleId?: string;
     },
   ) => {
     setSection(next);
@@ -220,6 +226,17 @@ export default function App() {
     return db.maintenanceTasks.filter((t) => getTaskInfo(t, 30).status === 'scaduta').length;
   }, [db]);
 
+  const overdueVehiclesCount = useMemo(() => {
+    if (!db) return 0;
+    let count = 0;
+    for (const v of db.vehicles || []) {
+      for (const dl of v.deadlines || []) {
+        if (dl.dueDate && daysUntil(dl.dueDate) < 0) count += 1;
+      }
+    }
+    return count;
+  }, [db]);
+
   const searchResults = useMemo(() => {
     if (!db || !globalQuery.trim()) return [];
     const q = globalQuery.trim().toLowerCase();
@@ -229,7 +246,13 @@ export default function App() {
       title: string;
       subtitle: string;
       target: NavSection;
-      payload?: { collectionId?: string; roomId?: string; tab?: 'plan' | 'containers'; containerId?: string };
+      payload?: {
+        collectionId?: string;
+        roomId?: string;
+        tab?: 'plan' | 'containers';
+        containerId?: string;
+        vehicleId?: string;
+      };
     }> = [];
 
     const roomMap = new Map(db.rooms.map((r) => [r.id, r.name]));
@@ -287,6 +310,31 @@ export default function App() {
     for (const m of db.maintainers) {
       if (`${m.companyName} ${m.specialty} ${m.contactName || ''}`.toLowerCase().includes(q)) {
         hits.push({ id: m.id, group: 'Manutentori', title: m.companyName, subtitle: m.specialty, target: 'maintainers' });
+      }
+    }
+    for (const v of db.vehicles || []) {
+      const hay = `${v.name} ${v.brand} ${v.model} ${v.plate} ${v.ownerName || ''} ${v.vin || ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        hits.push({
+          id: v.id,
+          group: 'Automobili',
+          title: v.name,
+          subtitle: [v.plate, v.brand, v.ownerName].filter(Boolean).join(' · '),
+          target: 'vehicles',
+          payload: { vehicleId: v.id },
+        });
+      }
+      for (const dl of v.deadlines || []) {
+        if (`${dl.title} ${dl.category} ${dl.provider || ''} ${dl.policyNumber || ''}`.toLowerCase().includes(q)) {
+          hits.push({
+            id: `${v.id}-${dl.id}`,
+            group: 'Automobili',
+            title: `${v.name} — ${dl.title}`,
+            subtitle: [v.plate, dl.category, dl.dueDate || ''].filter(Boolean).join(' · '),
+            target: 'vehicles',
+            payload: { vehicleId: v.id },
+          });
+        }
       }
     }
     for (const d of db.documents) {
@@ -388,6 +436,11 @@ export default function App() {
               {id === 'maintenance' && overdueCount > 0 && (
                 <span className="text-xs font-mono tabular-nums ui-danger font-semibold shrink-0">
                   {overdueCount}
+                </span>
+              )}
+              {id === 'vehicles' && overdueVehiclesCount > 0 && (
+                <span className="text-xs font-mono tabular-nums ui-danger font-semibold shrink-0">
+                  {overdueVehiclesCount}
                 </span>
               )}
             </button>
@@ -544,6 +597,15 @@ export default function App() {
           )}
           {section === 'warranties' && (
             <WarrantiesView db={db} onRefresh={refresh} onToast={showToast} />
+          )}
+          {section === 'vehicles' && (
+            <VehiclesView
+              db={db}
+              users={users}
+              initialVehicleId={navPayload.vehicleId}
+              onRefresh={refresh}
+              onToast={showToast}
+            />
           )}
           {section === 'maintenance' && (
             <MaintenanceView db={db} onRefresh={refresh} onToast={showToast} />

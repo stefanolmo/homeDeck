@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   ImagePlus,
   KeyRound,
   Moon,
@@ -18,6 +19,7 @@ import type { DimoraDatabase, HouseSettings, UserPublic, UserRole } from '../typ
 import { api, setAuthToken } from '../lib/api';
 import { isSafeHref } from '../lib/format';
 import { Modal } from './ui/Modal';
+import { NotificationsPanel } from './NotificationsPanel';
 
 const DEFAULT_HERO_IMAGE = '/src/assets/images/home_overview_hero_1797682976038.jpg';
 
@@ -53,7 +55,7 @@ export function SettingsView({
   onToast,
 }: SettingsViewProps) {
   const isAdmin = currentUser.role === 'admin';
-  const [tab, setTab] = useState<'general' | 'users' | 'account'>('general');
+  const [tab, setTab] = useState<'general' | 'notifications' | 'users' | 'account'>('general');
 
   // General settings form
   const [form, setForm] = useState<HouseSettings>({
@@ -319,6 +321,18 @@ export function SettingsView({
             {users.length}
           </span>
         </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab('notifications')}
+            className={`px-3.5 py-2 text-sm font-medium rounded-md inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+              tab === 'notifications' ? 'ui-accent-btn' : 'ui-muted hover:text-[var(--ink)] hover:ui-surface-muted'
+            }`}
+          >
+            <Bell className="w-4 h-4 shrink-0" />
+            <span>Notifiche</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setTab('account')}
@@ -330,6 +344,11 @@ export function SettingsView({
           <span>Il mio account</span>
         </button>
       </div>
+
+      {/* NOTIFICATIONS TAB (Admin only) */}
+      {tab === 'notifications' && isAdmin && (
+        <NotificationsPanel users={users} currentUser={currentUser} onToast={onToast} />
+      )}
 
       {/* GENERAL TAB */}
       {tab === 'general' && (

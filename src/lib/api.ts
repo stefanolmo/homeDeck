@@ -14,8 +14,15 @@ import type {
   StorageContainer,
   StorageStats,
   AuthStatusResponse,
+  NotificationConfigPublic,
+  NotificationStatusResponse,
   UserPublic,
   UserRole,
+  Vehicle,
+  VehicleDeadline,
+  VehicleDeadlineCategory,
+  VehicleFuelType,
+  VehicleLog,
 } from '../types';
 
 // In-memory only session token (never persisted in localStorage/sessionStorage)
@@ -266,4 +273,151 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+
+  // Vehicles
+  createVehicle: (payload: {
+    name?: string;
+    brand: string;
+    model: string;
+    plate: string;
+    year?: number;
+    fuel?: VehicleFuelType;
+    color?: string;
+    vin?: string;
+    odometerKm?: number;
+    purchaseDate?: string;
+    ownerUserId?: string;
+    ownerName?: string;
+    notes?: string;
+    initialInsuranceExpiryDate?: string;
+    initialInsuranceProvider?: string;
+    initialInsurancePolicyNumber?: string;
+    initialRevisionDate?: string;
+    initialServiceDate?: string;
+    initialTaxDate?: string;
+  }) => request<Vehicle>('/api/vehicles', { method: 'POST', body: JSON.stringify(payload) }),
+  updateVehicle: (
+    id: string,
+    payload: Partial<{
+      name: string;
+      brand: string;
+      model: string;
+      plate: string;
+      year: number;
+      fuel: VehicleFuelType;
+      color: string;
+      vin: string;
+      odometerKm: number;
+      purchaseDate: string;
+      ownerUserId: string;
+      ownerName: string;
+      notes: string;
+    }>,
+  ) =>
+    request<Vehicle>(`/api/vehicles/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteVehicle: (id: string) =>
+    request<{ ok: boolean; storage: StorageStats }>(`/api/vehicles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  uploadVehicleImage: (id: string, formData: FormData) =>
+    request<{ vehicle: Vehicle; storage: StorageStats }>(
+      `/api/vehicles/${encodeURIComponent(id)}/image`,
+      { method: 'POST', body: formData },
+    ),
+  deleteVehicleImage: (id: string) =>
+    request<{ vehicle: Vehicle; storage: StorageStats }>(
+      `/api/vehicles/${encodeURIComponent(id)}/image`,
+      { method: 'DELETE' },
+    ),
+  createVehicleDeadline: (vehicleId: string, payload: Omit<VehicleDeadline, 'id'>) =>
+    request<{ vehicle: Vehicle; deadline: VehicleDeadline }>(
+      `/api/vehicles/${encodeURIComponent(vehicleId)}/deadlines`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  updateVehicleDeadline: (
+    vehicleId: string,
+    deadlineId: string,
+    payload: Partial<Omit<VehicleDeadline, 'id'>>,
+  ) =>
+    request<{ vehicle: Vehicle; deadline: VehicleDeadline }>(
+      `/api/vehicles/${encodeURIComponent(vehicleId)}/deadlines/${encodeURIComponent(deadlineId)}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+  deleteVehicleDeadline: (vehicleId: string, deadlineId: string) =>
+    request<{ vehicle: Vehicle }>(
+      `/api/vehicles/${encodeURIComponent(vehicleId)}/deadlines/${encodeURIComponent(deadlineId)}`,
+      { method: 'DELETE' },
+    ),
+  completeVehicleDeadline: (
+    vehicleId: string,
+    deadlineId: string,
+    payload: {
+      completedDate?: string;
+      odometerKm?: number;
+      costEur?: number;
+      provider?: string;
+      notes?: string;
+    },
+  ) =>
+    request<{ vehicle: Vehicle; log: VehicleLog }>(
+      `/api/vehicles/${encodeURIComponent(vehicleId)}/deadlines/${encodeURIComponent(deadlineId)}/complete`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  createVehicleLog: (
+    vehicleId: string,
+    payload: {
+      category: VehicleDeadlineCategory;
+      title: string;
+      completedDate: string;
+      odometerKm?: number;
+      costEur?: number;
+      provider?: string;
+      notes?: string;
+    },
+  ) =>
+    request<{ vehicle: Vehicle; log: VehicleLog }>(
+      `/api/vehicles/${encodeURIComponent(vehicleId)}/logs`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  deleteVehicleLog: (vehicleId: string, logId: string) =>
+    request<{ vehicle: Vehicle }>(
+      `/api/vehicles/${encodeURIComponent(vehicleId)}/logs/${encodeURIComponent(logId)}`,
+      { method: 'DELETE' },
+    ),
+
+  // Notifications (Admin only)
+  getNotifications: () => request<NotificationStatusResponse>('/api/notifications'),
+  updateNotifications: (payload: {
+    enabled?: boolean;
+    preset?: 'gmail' | 'custom';
+    smtpHost?: string;
+    smtpPort?: number;
+    smtpSecure?: boolean;
+    smtpUser?: string;
+    smtpPass?: string;
+    clearPassword?: boolean;
+    senderName?: string;
+    recipientUserIds?: string[];
+    sendHour?: number;
+    includeMaintenance?: boolean;
+    maintenanceDaysAhead?: number;
+    includeWarranties?: boolean;
+    warrantyDaysAhead?: number;
+    includeVehicles?: boolean;
+    vehicleDaysAhead?: number;
+  }) =>
+    request<{ config: NotificationConfigPublic; preview: NotificationStatusResponse['preview'] }>(
+      '/api/notifications',
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+  sendTestNotification: () =>
+    request<{ ok: boolean; sentTo: string }>('/api/notifications/test', { method: 'POST' }),
+  sendDigestNow: () =>
+    request<{ ok: boolean; sentTo: string[]; totalItems: number; skipped?: string }>(
+      '/api/notifications/send-now',
+      { method: 'POST' },
+    ),
 };

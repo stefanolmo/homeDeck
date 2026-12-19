@@ -182,6 +182,74 @@ export interface HouseDocument {
   notes?: string;
 }
 
+export type VehicleFuelType =
+  | 'Benzina'
+  | 'Diesel'
+  | 'Ibrida'
+  | 'Ibrida plug-in'
+  | 'Elettrica'
+  | 'GPL'
+  | 'Metano'
+  | 'Altro';
+
+export type VehicleDeadlineCategory =
+  | 'Tagliando'
+  | 'Revisione'
+  | 'Assicurazione'
+  | 'Bollo'
+  | 'Pneumatici'
+  | 'Cinghia / Distribuzione'
+  | 'Batteria'
+  | 'Altro';
+
+export interface VehicleDeadline {
+  id: string;
+  category: VehicleDeadlineCategory;
+  title: string;
+  dueDate?: string; // YYYY-MM-DD
+  dueKm?: number;
+  frequencyMonths?: number; // e.g., 12 annual, 24 biennial, undefined/0 one-off
+  lastDoneDate?: string;
+  costEur?: number;
+  provider?: string;
+  policyNumber?: string;
+  notes?: string;
+}
+
+export interface VehicleLog {
+  id: string;
+  deadlineId?: string;
+  category: VehicleDeadlineCategory;
+  title: string;
+  completedDate: string; // YYYY-MM-DD
+  odometerKm?: number;
+  costEur?: number;
+  provider?: string;
+  notes?: string;
+}
+
+export interface Vehicle {
+  id: string;
+  name: string;
+  brand: string;
+  model: string;
+  plate: string;
+  year?: number;
+  fuel?: VehicleFuelType;
+  color?: string;
+  vin?: string;
+  odometerKm?: number;
+  purchaseDate?: string;
+  ownerUserId?: string;
+  ownerName?: string;
+  imageUrl?: string;
+  notes?: string;
+  deadlines: VehicleDeadline[];
+  logs: VehicleLog[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type UserRole = 'admin' | 'member';
 
 export interface UserPublic {
@@ -222,6 +290,7 @@ export interface DimoraDatabase {
   maintenanceLogs: MaintenanceLog[];
   maintainers: Maintainer[];
   documents: HouseDocument[];
+  vehicles: Vehicle[];
 }
 
 export interface StorageStats {
@@ -236,3 +305,40 @@ export interface BootstrapResponse {
   storage: StorageStats;
   users?: UserPublic[];
 }
+
+export interface NotificationConfigPublic {
+  enabled: boolean;
+  preset: 'gmail' | 'custom';
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  smtpUser: string;
+  hasPassword: boolean;
+  senderName: string;
+  recipientUserIds: string[];
+  sendHour: number;
+  includeMaintenance: boolean;
+  maintenanceDaysAhead: number;
+  includeWarranties: boolean;
+  warrantyDaysAhead: number;
+  includeVehicles?: boolean;
+  vehicleDaysAhead?: number;
+  lastDigestDate?: string;
+  lastSentAt?: string;
+  lastSentStatus?: 'ok' | 'error';
+  lastSentMessage?: string;
+}
+
+export interface NotificationDigestSummary {
+  overdueMaintenanceCount: number;
+  upcomingMaintenanceCount: number;
+  expiringWarrantiesCount: number;
+  expiringVehiclesCount?: number;
+  totalItems: number;
+}
+
+export interface NotificationStatusResponse {
+  config: NotificationConfigPublic;
+  preview: NotificationDigestSummary;
+}
+

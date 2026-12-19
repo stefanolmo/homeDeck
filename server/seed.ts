@@ -743,5 +743,6 @@ export function createSeedDatabase(): DimoraDatabase {
         notes: 'Foto di riferimento della rastrelliera bobine nello Studio.',
       },
     ],
+    vehicles: [],
   };
 }

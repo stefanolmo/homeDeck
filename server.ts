@@ -15,7 +15,39 @@ import {
   setAuthCookie,
   type StoredUser,
 } from './server/auth.ts';
+import { NotificationStore, buildDigestDetails } from './server/notifications.ts';
 import type { DimoraDatabase, MaintenanceFrequency, StorageStats } from './src/types.ts';
+
+const notificationInputSchema = z.object({
+  enabled: z.boolean().optional(),
+  preset: z.enum(['gmail', 'custom']).optional(),
+  smtpHost: z
+    .string()
+    .max(255)
+    .refine(
+      (v) => v === '' || /^[a-zA-Z0-9.-]+$/.test(v.trim()),
+      'Host SMTP non valido',
+    )
+    .optional(),
+  smtpPort: z.number().int().min(1).max(65535).optional(),
+  smtpSecure: z.boolean().optional(),
+  smtpUser: z
+    .string()
+    .max(200)
+    .refine((v) => v === '' || z.string().email().safeParse(v.trim()).success || /^[a-zA-Z0-9._@+-]+$/.test(v.trim()), 'Mittente non valido')
+    .optional(),
+  smtpPass: z.string().max(256).optional(),
+  clearPassword: z.boolean().optional(),
+  senderName: z.string().max(80).optional(),
+  recipientUserIds: z.array(z.string().min(1).max(80)).max(50).optional(),
+  sendHour: z.number().int().min(0).max(23).optional(),
+  includeMaintenance: z.boolean().optional(),
+  maintenanceDaysAhead: z.number().int().min(1).max(180).optional(),
+  includeWarranties: z.boolean().optional(),
+  warrantyDaysAhead: z.number().int().min(1).max(365).optional(),
+  includeVehicles: z.boolean().optional(),
+  vehicleDaysAhead: z.number().int().min(1).max(365).optional(),
+});
 
 interface AuthenticatedRequest extends Request {
   authUser?: StoredUser;
@@ -73,6 +105,9 @@ function loadDatabase(): DimoraDatabase {
   const parsed = JSON.parse(raw) as DimoraDatabase;
   if (!Array.isArray(parsed.storageContainers)) {
     parsed.storageContainers = [];
+  }
+  if (!Array.isArray(parsed.vehicles)) {
+    parsed.vehicles = [];
   }
   return parsed;
 }
@@ -298,6 +333,73 @@ const userUpdateSchema = z.object({
   password: z.string().min(8).max(128).optional(),
 });
 
+const vehicleFuelSchema = z.enum([
+  'Benzina',
+  'Diesel',
+  'Ibrida',
+  'Ibrida plug-in',
+  'Elettrica',
+  'GPL',
+  'Metano',
+  'Altro',
+]);
+
+const vehicleDeadlineCategorySchema = z.enum([
+  'Tagliando',
+  'Revisione',
+  'Assicurazione',
+  'Bollo',
+  'Pneumatici',
+  'Cinghia / Distribuzione',
+  'Batteria',
+  'Altro',
+]);
+
+const vehicleDeadlineInputSchema = z.object({
+  category: vehicleDeadlineCategorySchema,
+  title: z.string().min(1).max(160),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  dueKm: z.number().int().nonnegative().max(2000000).optional(),
+  frequencyMonths: z.number().int().min(0).max(120).optional(),
+  lastDoneDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  costEur: z.number().nonnegative().max(1000000).optional(),
+  provider: z.string().max(160).optional(),
+  policyNumber: z.string().max(100).optional(),
+  notes: z.string().max(1500).optional(),
+});
+
+const vehicleLogInputSchema = z.object({
+  category: vehicleDeadlineCategorySchema,
+  title: z.string().min(1).max(160),
+  completedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  odometerKm: z.number().int().nonnegative().max(2000000).optional(),
+  costEur: z.number().nonnegative().max(1000000).optional(),
+  provider: z.string().max(160).optional(),
+  notes: z.string().max(1500).optional(),
+});
+
+const vehicleInputSchema = z.object({
+  name: z.string().max(120).optional(),
+  brand: z.string().min(1).max(80),
+  model: z.string().min(1).max(100),
+  plate: z.string().min(1).max(24),
+  year: z.number().int().min(1900).max(2100).optional(),
+  fuel: vehicleFuelSchema.optional(),
+  color: z.string().max(60).optional(),
+  vin: z.string().max(60).optional(),
+  odometerKm: z.number().int().nonnegative().max(2000000).optional(),
+  purchaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  ownerUserId: z.string().max(80).optional(),
+  ownerName: z.string().max(140).optional(),
+  notes: z.string().max(2000).optional(),
+  initialInsuranceExpiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  initialInsuranceProvider: z.string().max(160).optional(),
+  initialInsurancePolicyNumber: z.string().max(100).optional(),
+  initialRevisionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  initialServiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  initialTaxDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+});
+
 const backupDatabaseSchema = z.object({
   version: z.number().int().min(1),
   settings: settingsInputSchema,
@@ -311,6 +413,7 @@ const backupDatabaseSchema = z.object({
   maintenanceLogs: z.array(z.any()),
   maintainers: z.array(z.any()),
   documents: z.array(z.any()),
+  vehicles: z.array(z.any()).optional(),
 });
 
 // Configure multer disk storage with UUID names & MIME allowlist
@@ -371,6 +474,7 @@ function isFileStillReferenced(db: DimoraDatabase, fileName: string): boolean {
   if (db.floorPlans.some((p) => p.isUploadedFile && p.imageUrl === targetUrl)) return true;
   if (db.collections.some((c) => c.coverImageUrl === targetUrl)) return true;
   if (db.storageContainers.some((s) => s.imageUrl === targetUrl)) return true;
+  if (db.vehicles.some((v) => v.imageUrl === targetUrl)) return true;
   if (db.settings.heroImageUrl === targetUrl) return true;
   return false;
 }
@@ -387,6 +491,7 @@ async function startServer() {
   ensureDataDirs();
   let db = loadDatabase();
   const authStore = new AuthStore(DATA_DIR);
+  const notificationStore = new NotificationStore(DATA_DIR);
 
   function formatUserFullName(user?: { name: string; lastName?: string }): string {
     if (!user) return '';
@@ -394,14 +499,23 @@ async function startServer() {
   }
 
   function syncOwnerNamesFromIds(): void {
-    if (!Array.isArray(db.settings.ownerIds)) return;
-    const validIds = db.settings.ownerIds.filter((id) => Boolean(authStore.findById(id)));
-    db.settings.ownerIds = validIds;
-    if (validIds.length > 0) {
-      db.settings.ownerName = validIds
-        .map((id) => formatUserFullName(authStore.findById(id)))
-        .filter(Boolean)
-        .join(', ');
+    if (Array.isArray(db.settings.ownerIds)) {
+      const validIds = db.settings.ownerIds.filter((id) => Boolean(authStore.findById(id)));
+      db.settings.ownerIds = validIds;
+      if (validIds.length > 0) {
+        db.settings.ownerName = validIds
+          .map((id) => formatUserFullName(authStore.findById(id)))
+          .filter(Boolean)
+          .join(', ');
+      }
+    }
+    if (Array.isArray(db.vehicles)) {
+      db.vehicles = db.vehicles.map((v) => {
+        if (!v.ownerUserId) return v;
+        const found = authStore.findById(v.ownerUserId);
+        if (!found) return v;
+        return { ...v, ownerName: formatUserFullName(found) };
+      });
     }
   }
 
@@ -624,11 +738,20 @@ async function startServer() {
     }
     try {
       authStore.deleteUser(req.params.id);
+      notificationStore.removeDeletedUser(req.params.id);
+      let dbChanged = false;
       if (Array.isArray(db.settings.ownerIds)) {
         db.settings.ownerIds = db.settings.ownerIds.filter((id) => id !== req.params.id);
         syncOwnerNamesFromIds();
-        saveDatabase(db);
+        dbChanged = true;
       }
+      if (db.vehicles.some((v) => v.ownerUserId === req.params.id)) {
+        db.vehicles = db.vehicles.map((v) =>
+          v.ownerUserId === req.params.id ? { ...v, ownerUserId: undefined } : v,
+        );
+        dbChanged = true;
+      }
+      if (dbChanged) saveDatabase(db);
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Errore eliminazione utente' });
@@ -688,6 +811,53 @@ async function startServer() {
     if (prevFile) cleanupOrphanFile(db, prevFile);
     saveDatabase(db);
     res.json({ settings: db.settings, storage: getStorageStats() });
+  });
+
+  // Email Notifications (Admin only; credentials stored separately in DATA_DIR/notifications.json with 0o600)
+  app.get('/api/notifications', requireAdmin, (_req, res) => {
+    const config = notificationStore.getRaw();
+    const preview = buildDigestDetails(db, config).summary;
+    res.json({ config: notificationStore.toPublic(), preview });
+  });
+
+  app.put('/api/notifications', requireAdmin, (req, res) => {
+    const parsed = notificationInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Configurazione notifiche non valida' });
+      return;
+    }
+    const validRecipientIds = parsed.data.recipientUserIds
+      ? parsed.data.recipientUserIds.filter((id) => Boolean(authStore.findById(id)))
+      : undefined;
+    const updated = notificationStore.update({
+      ...parsed.data,
+      recipientUserIds: validRecipientIds,
+    });
+    const preview = buildDigestDetails(db, updated).summary;
+    res.json({ config: notificationStore.toPublic(), preview });
+  });
+
+  app.post('/api/notifications/test', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const toEmail = req.authUser?.email;
+    if (!toEmail) {
+      res.status(400).json({ error: 'Nessun indirizzo email associato al tuo account' });
+      return;
+    }
+    try {
+      const result = await notificationStore.sendTestEmail(toEmail, db.settings.houseName);
+      res.json({ ok: true, sentTo: result.sentTo });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invio email di prova fallito' });
+    }
+  });
+
+  app.post('/api/notifications/send-now', requireAdmin, async (_req, res) => {
+    try {
+      const result = await notificationStore.sendDigestNow(db, authStore, { isScheduled: false });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invio riepilogo fallito' });
+    }
   });
 
   // Safe uploaded file serving
@@ -1370,6 +1540,391 @@ async function startServer() {
     res.json({ ok: true, storage: getStorageStats() });
   });
 
+  // Vehicles (automobili, proprietario, foto, scadenze tagliandi/revisioni/assicurazione, storico)
+  function addMonthsToISODate(dateStr: string, months: number): string {
+    const base = new Date(`${dateStr}T12:00:00Z`);
+    if (Number.isNaN(base.getTime())) {
+      return new Date().toISOString().slice(0, 10);
+    }
+    const d = new Date(base);
+    d.setUTCMonth(d.getUTCMonth() + months);
+    return d.toISOString().slice(0, 10);
+  }
+
+  app.post('/api/vehicles', (req, res) => {
+    const parsed = vehicleInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Compila marca, modello e targa validi' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const d = parsed.data;
+    const ownerUser = d.ownerUserId ? authStore.findById(d.ownerUserId) : undefined;
+    const ownerName = ownerUser ? formatUserFullName(ownerUser) : d.ownerName?.trim() || undefined;
+    const displayName = d.name?.trim() || `${d.brand.trim()} ${d.model.trim()}`.trim();
+
+    const deadlines: DimoraDatabase['vehicles'][number]['deadlines'] = [];
+    if (d.initialInsuranceExpiryDate) {
+      deadlines.push({
+        id: newId('vdl'),
+        category: 'Assicurazione',
+        title: 'Polizza RCA',
+        dueDate: d.initialInsuranceExpiryDate,
+        frequencyMonths: 12,
+        provider: d.initialInsuranceProvider?.trim() || undefined,
+        policyNumber: d.initialInsurancePolicyNumber?.trim() || undefined,
+      });
+    }
+    if (d.initialRevisionDate) {
+      deadlines.push({
+        id: newId('vdl'),
+        category: 'Revisione',
+        title: 'Revisione periodica',
+        dueDate: d.initialRevisionDate,
+        frequencyMonths: 24,
+      });
+    }
+    if (d.initialServiceDate) {
+      deadlines.push({
+        id: newId('vdl'),
+        category: 'Tagliando',
+        title: 'Tagliando ordinario',
+        dueDate: d.initialServiceDate,
+        frequencyMonths: 12,
+      });
+    }
+    if (d.initialTaxDate) {
+      deadlines.push({
+        id: newId('vdl'),
+        category: 'Bollo',
+        title: 'Bollo auto',
+        dueDate: d.initialTaxDate,
+        frequencyMonths: 12,
+      });
+    }
+
+    const vehicle = {
+      id: newId('veh'),
+      name: displayName,
+      brand: d.brand.trim(),
+      model: d.model.trim(),
+      plate: d.plate.trim().toUpperCase(),
+      year: d.year,
+      fuel: d.fuel,
+      color: d.color?.trim() || undefined,
+      vin: d.vin?.trim().toUpperCase() || undefined,
+      odometerKm: d.odometerKm,
+      purchaseDate: d.purchaseDate || undefined,
+      ownerUserId: ownerUser ? ownerUser.id : undefined,
+      ownerName,
+      notes: d.notes?.trim() || undefined,
+      deadlines,
+      logs: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.vehicles.push(vehicle);
+    saveDatabase(db);
+    res.status(201).json(vehicle);
+  });
+
+  app.put('/api/vehicles/:id', (req, res) => {
+    const idx = db.vehicles.findIndex((v) => v.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Veicolo non trovato' });
+      return;
+    }
+    const parsed = vehicleInputSchema
+      .omit({
+        initialInsuranceExpiryDate: true,
+        initialInsuranceProvider: true,
+        initialInsurancePolicyNumber: true,
+        initialRevisionDate: true,
+        initialServiceDate: true,
+        initialTaxDate: true,
+      })
+      .partial()
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati aggiornamento veicolo non validi' });
+      return;
+    }
+    const current = db.vehicles[idx];
+    const p = parsed.data;
+
+    let ownerUserId = current.ownerUserId;
+    let ownerName = current.ownerName;
+    if (p.ownerUserId !== undefined) {
+      if (p.ownerUserId) {
+        const found = authStore.findById(p.ownerUserId);
+        ownerUserId = found ? found.id : undefined;
+        ownerName = found ? formatUserFullName(found) : p.ownerName?.trim() || undefined;
+      } else {
+        ownerUserId = undefined;
+        ownerName = p.ownerName !== undefined ? p.ownerName.trim() || undefined : undefined;
+      }
+    } else if (p.ownerName !== undefined) {
+      ownerName = p.ownerName.trim() || undefined;
+    }
+
+    const brand = p.brand !== undefined ? p.brand.trim() : current.brand;
+    const model = p.model !== undefined ? p.model.trim() : current.model;
+
+    db.vehicles[idx] = {
+      ...current,
+      name: p.name !== undefined ? p.name.trim() || `${brand} ${model}`.trim() : current.name,
+      brand,
+      model,
+      plate: p.plate !== undefined ? p.plate.trim().toUpperCase() : current.plate,
+      year: p.year !== undefined ? p.year : current.year,
+      fuel: p.fuel !== undefined ? p.fuel : current.fuel,
+      color: p.color !== undefined ? p.color.trim() || undefined : current.color,
+      vin: p.vin !== undefined ? p.vin.trim().toUpperCase() || undefined : current.vin,
+      odometerKm: p.odometerKm !== undefined ? p.odometerKm : current.odometerKm,
+      purchaseDate: p.purchaseDate !== undefined ? p.purchaseDate || undefined : current.purchaseDate,
+      ownerUserId,
+      ownerName,
+      notes: p.notes !== undefined ? p.notes.trim() || undefined : current.notes,
+      updatedAt: new Date().toISOString(),
+    };
+    saveDatabase(db);
+    res.json(db.vehicles[idx]);
+  });
+
+  app.delete('/api/vehicles/:id', (req, res) => {
+    const idx = db.vehicles.findIndex((v) => v.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Veicolo non trovato' });
+      return;
+    }
+    const [removed] = db.vehicles.splice(idx, 1);
+    const prevFile = extractUploadedFileName(removed.imageUrl);
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json({ ok: true, storage: getStorageStats() });
+  });
+
+  app.post('/api/vehicles/:id/image', uploadImage.single('image'), (req, res) => {
+    const vehicle = db.vehicles.find((v) => v.id === req.params.id);
+    if (!vehicle) {
+      if (req.file) {
+        const p = resolveSafeUploadPath(req.file.filename);
+        if (p && fs.existsSync(p)) fs.unlinkSync(p);
+      }
+      res.status(404).json({ error: 'Veicolo non trovato' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Seleziona un file immagine (JPG, PNG, WebP o GIF)' });
+      return;
+    }
+    const prevFile = extractUploadedFileName(vehicle.imageUrl);
+    vehicle.imageUrl = `/api/files/${encodeURIComponent(req.file.filename)}`;
+    vehicle.updatedAt = new Date().toISOString();
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json({ vehicle, storage: getStorageStats() });
+  });
+
+  app.delete('/api/vehicles/:id/image', (req, res) => {
+    const vehicle = db.vehicles.find((v) => v.id === req.params.id);
+    if (!vehicle) {
+      res.status(404).json({ error: 'Veicolo non trovato' });
+      return;
+    }
+    const prevFile = extractUploadedFileName(vehicle.imageUrl);
+    delete vehicle.imageUrl;
+    vehicle.updatedAt = new Date().toISOString();
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json({ vehicle, storage: getStorageStats() });
+  });
+
+  app.post('/api/vehicles/:id/deadlines', (req, res) => {
+    const vehicle = db.vehicles.find((v) => v.id === req.params.id);
+    if (!vehicle) {
+      res.status(404).json({ error: 'Veicolo non trovato' });
+      return;
+    }
+    const parsed = vehicleDeadlineInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati scadenza non validi' });
+      return;
+    }
+    const p = parsed.data;
+    const deadline = {
+      id: newId('vdl'),
+      category: p.category,
+      title: p.title.trim(),
+      dueDate: p.dueDate || undefined,
+      dueKm: p.dueKm,
+      frequencyMonths: p.frequencyMonths && p.frequencyMonths > 0 ? p.frequencyMonths : undefined,
+      lastDoneDate: p.lastDoneDate || undefined,
+      costEur: p.costEur,
+      provider: p.provider?.trim() || undefined,
+      policyNumber: p.policyNumber?.trim() || undefined,
+      notes: p.notes?.trim() || undefined,
+    };
+    vehicle.deadlines.push(deadline);
+    vehicle.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.status(201).json({ vehicle, deadline });
+  });
+
+  app.put('/api/vehicles/:id/deadlines/:deadlineId', (req, res) => {
+    const vehicle = db.vehicles.find((v) => v.id === req.params.id);
+    if (!vehicle) {
+      res.status(404).json({ error: 'Veicolo non trovato' });
+      return;
+    }
+    const dIdx = vehicle.deadlines.findIndex((dl) => dl.id === req.params.deadlineId);
+    if (dIdx === -1) {
+      res.status(404).json({ error: 'Scadenza non trovata' });
+      return;
+    }
+    const parsed = vehicleDeadlineInputSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati aggiornamento scadenza non validi' });
+      return;
+    }
+    const curr = vehicle.deadlines[dIdx];
+    const p = parsed.data;
+    vehicle.deadlines[dIdx] = {
+      ...curr,
+      category: p.category ?? curr.category,
+      title: p.title !== undefined ? p.title.trim() : curr.title,
+      dueDate: p.dueDate !== undefined ? p.dueDate || undefined : curr.dueDate,
+      dueKm: p.dueKm !== undefined ? p.dueKm : curr.dueKm,
+      frequencyMonths:
+        p.frequencyMonths !== undefined
+          ? p.frequencyMonths > 0
+            ? p.frequencyMonths
+            : undefined
+          : curr.frequencyMonths,
+      lastDoneDate: p.lastDoneDate !== undefined ? p.lastDoneDate || undefined : curr.lastDoneDate,
+      costEur: p.costEur !== undefined ? p.costEur : curr.costEur,
+      provider: p.provider !== undefined ? p.provider.trim() || undefined : curr.provider,
+      policyNumber: p.policyNumber !== undefined ? p.policyNumber.trim() || undefined : curr.policyNumber,
+      notes: p.notes !== undefined ? p.notes.trim() || undefined : curr.notes,
+    };
+    vehicle.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ vehicle, deadline: vehicle.deadlines[dIdx] });
+  });
+
+  app.delete('/api/vehicles/:id/deadlines/:deadlineId', (req, res) => {
+    const vehicle = db.vehicles.find((v) => v.id === req.params.id);
+    if (!vehicle) {
+      res.status(404).json({ error: 'Veicolo non trovato' });
+      return;
+    }
+    vehicle.deadlines = vehicle.deadlines.filter((dl) => dl.id !== req.params.deadlineId);
+    vehicle.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ vehicle });
+  });
+
+  app.post('/api/vehicles/:id/deadlines/:deadlineId/complete', (req, res) => {
+    const vehicle = db.vehicles.find((v) => v.id === req.params.id);
+    if (!vehicle) {
+      res.status(404).json({ error: 'Veicolo non trovato' });
+      return;
+    }
+    const deadline = vehicle.deadlines.find((dl) => dl.id === req.params.deadlineId);
+    if (!deadline) {
+      res.status(404).json({ error: 'Scadenza non trovata' });
+      return;
+    }
+    const parsed = z
+      .object({
+        completedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        odometerKm: z.number().int().nonnegative().max(2000000).optional(),
+        costEur: z.number().nonnegative().max(1000000).optional(),
+        provider: z.string().max(160).optional(),
+        notes: z.string().max(1500).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati completamento non validi' });
+      return;
+    }
+    const completedDate = parsed.data.completedDate || new Date().toISOString().slice(0, 10);
+    const log = {
+      id: newId('vlog'),
+      deadlineId: deadline.id,
+      category: deadline.category,
+      title: deadline.title,
+      completedDate,
+      odometerKm: parsed.data.odometerKm ?? vehicle.odometerKm,
+      costEur: parsed.data.costEur ?? deadline.costEur,
+      provider: parsed.data.provider?.trim() || deadline.provider || undefined,
+      notes: parsed.data.notes?.trim() || undefined,
+    };
+    vehicle.logs.unshift(log);
+
+    if (parsed.data.odometerKm !== undefined && (vehicle.odometerKm === undefined || parsed.data.odometerKm > vehicle.odometerKm)) {
+      vehicle.odometerKm = parsed.data.odometerKm;
+    }
+    if (parsed.data.costEur !== undefined) {
+      deadline.costEur = parsed.data.costEur;
+    }
+    if (parsed.data.provider?.trim()) {
+      deadline.provider = parsed.data.provider.trim();
+    }
+
+    deadline.lastDoneDate = completedDate;
+    if (deadline.frequencyMonths && deadline.frequencyMonths > 0) {
+      const baseDate = deadline.dueDate && deadline.dueDate > completedDate ? deadline.dueDate : completedDate;
+      deadline.dueDate = addMonthsToISODate(baseDate, deadline.frequencyMonths);
+    }
+    vehicle.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ vehicle, log });
+  });
+
+  app.post('/api/vehicles/:id/logs', (req, res) => {
+    const vehicle = db.vehicles.find((v) => v.id === req.params.id);
+    if (!vehicle) {
+      res.status(404).json({ error: 'Veicolo non trovato' });
+      return;
+    }
+    const parsed = vehicleLogInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati intervento non validi' });
+      return;
+    }
+    const p = parsed.data;
+    const log = {
+      id: newId('vlog'),
+      category: p.category,
+      title: p.title.trim(),
+      completedDate: p.completedDate,
+      odometerKm: p.odometerKm,
+      costEur: p.costEur,
+      provider: p.provider?.trim() || undefined,
+      notes: p.notes?.trim() || undefined,
+    };
+    vehicle.logs.unshift(log);
+    if (p.odometerKm !== undefined && (vehicle.odometerKm === undefined || p.odometerKm > vehicle.odometerKm)) {
+      vehicle.odometerKm = p.odometerKm;
+    }
+    vehicle.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.status(201).json({ vehicle, log });
+  });
+
+  app.delete('/api/vehicles/:id/logs/:logId', (req, res) => {
+    const vehicle = db.vehicles.find((v) => v.id === req.params.id);
+    if (!vehicle) {
+      res.status(404).json({ error: 'Veicolo non trovato' });
+      return;
+    }
+    vehicle.logs = vehicle.logs.filter((l) => l.id !== req.params.logId);
+    vehicle.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ vehicle });
+  });
+
   // Backup export & import (Admin only)
   app.get('/api/backup/export', requireAdmin, (_req, res) => {
     const dateStamp = new Date().toISOString().slice(0, 10);
@@ -1389,6 +1944,7 @@ async function startServer() {
       storageContainers: Array.isArray(parsed.data.storageContainers)
         ? parsed.data.storageContainers
         : [],
+      vehicles: Array.isArray(parsed.data.vehicles) ? parsed.data.vehicles : [],
     };
     saveDatabase(db);
     res.json({ db, storage: getStorageStats() });
@@ -1429,6 +1985,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Home Deck server listening on http://0.0.0.0:${PORT} (DATA_DIR=${DATA_DIR})`);
+    notificationStore.startScheduler(() => db, authStore);
   });
 }
 
