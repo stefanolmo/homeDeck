@@ -16,6 +16,7 @@ import {
   Sun,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import type { DimoraDatabase, StorageStats, UserPublic } from './types';
 import { api, setUnauthorizedHandler } from './lib/api';
@@ -24,6 +25,7 @@ import { OverviewView, type NavSection } from './components/OverviewView';
 import { FloorPlanView } from './components/FloorPlanView';
 import { InventoriesView } from './components/InventoriesView';
 import { WarrantiesView } from './components/WarrantiesView';
+import { SystemsView } from './components/SystemsView';
 import { VehiclesView } from './components/VehiclesView';
 import { MaintenanceView } from './components/MaintenanceView';
 import { MaintainersView } from './components/MaintainersView';
@@ -39,6 +41,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; Icon: typeof Home }> = [
   { id: 'floorplan', label: 'Stanze e planimetrie', Icon: MapIcon },
   { id: 'inventories', label: 'Inventari', Icon: Layers },
   { id: 'warranties', label: 'Garanzie e apparati', Icon: ShieldCheck },
+  { id: 'systems', label: 'Impianti', Icon: Zap },
   { id: 'vehicles', label: 'Automobili', Icon: Car },
   { id: 'maintenance', label: 'Manutenzioni', Icon: CalendarClock },
   { id: 'maintainers', label: 'Manutentori', Icon: Users },
@@ -52,6 +55,7 @@ const SECTION_META: Record<NavSection, { title: string; subtitle: string }> = {
   floorplan: { title: 'Stanze e planimetrie', subtitle: 'Mappa interattiva dei locali con segnaposto e schede collegate.' },
   inventories: { title: 'Inventari', subtitle: 'Gestisci collezioni e oggetti di casa con campi e immagini su misura.' },
   warranties: { title: 'Garanzie ed elettrodomestici', subtitle: 'Monitoraggio scadenze, seriali, fornitori e manuali di impianti e apparati.' },
+  systems: { title: 'Impianti di casa', subtitle: 'Elettrico, idraulico, pavimento radiante e fotovoltaico: mappe tecniche, foto di cantiere ed emergenze.' },
   vehicles: { title: 'Automobili', subtitle: 'Dati auto, foto, proprietario, tagliandi, revisioni, assicurazione e storico interventi.' },
   maintenance: { title: 'Scheduler manutenzioni', subtitle: 'Scadenzario periodico con vista calendario e storico interventi.' },
   maintainers: { title: 'Rubrica manutentori', subtitle: 'Contatti diretti e note di intervento dei tecnici di fiducia.' },
@@ -85,6 +89,7 @@ export default function App() {
     tab?: 'plan' | 'containers';
     containerId?: string;
     vehicleId?: string;
+    systemId?: string;
   }>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -203,6 +208,7 @@ export default function App() {
       tab?: 'plan' | 'containers';
       containerId?: string;
       vehicleId?: string;
+      systemId?: string;
     },
   ) => {
     setSection(next);
@@ -252,6 +258,7 @@ export default function App() {
         tab?: 'plan' | 'containers';
         containerId?: string;
         vehicleId?: string;
+        systemId?: string;
       };
     }> = [];
 
@@ -333,6 +340,31 @@ export default function App() {
             subtitle: [v.plate, dl.category, dl.dueDate || ''].filter(Boolean).join(' · '),
             target: 'vehicles',
             payload: { vehicleId: v.id },
+          });
+        }
+      }
+    }
+    for (const sys of db.systems || []) {
+      const specsText = Object.entries(sys.keySpecs || {}).map(([k, v]) => `${k} ${v}`).join(' ');
+      if (`${sys.name} ${sys.type} ${sys.summary || ''} ${sys.emergencyInfo || ''} ${specsText}`.toLowerCase().includes(q)) {
+        hits.push({
+          id: sys.id,
+          group: 'Impianti',
+          title: sys.name,
+          subtitle: sys.type,
+          target: 'systems',
+          payload: { systemId: sys.id },
+        });
+      }
+      for (const row of sys.mapRows || []) {
+        if (`${row.code || ''} ${row.label} ${row.zone || ''} ${row.spec || ''}`.toLowerCase().includes(q)) {
+          hits.push({
+            id: `${sys.id}-${row.id}`,
+            group: sys.type,
+            title: `${row.code ? `${row.code} · ` : ''}${row.label}`,
+            subtitle: [sys.name, row.spec || row.zone || ''].filter(Boolean).join(' · '),
+            target: 'systems',
+            payload: { systemId: sys.id },
           });
         }
       }
@@ -597,6 +629,15 @@ export default function App() {
           )}
           {section === 'warranties' && (
             <WarrantiesView db={db} onRefresh={refresh} onToast={showToast} />
+          )}
+          {section === 'systems' && (
+            <SystemsView
+              db={db}
+              initialSystemId={navPayload.systemId}
+              onNavigateSection={(target) => handleNavigate(target)}
+              onRefresh={refresh}
+              onToast={showToast}
+            />
           )}
           {section === 'vehicles' && (
             <VehiclesView

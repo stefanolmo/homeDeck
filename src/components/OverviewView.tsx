@@ -8,6 +8,7 @@ export type NavSection =
   | 'floorplan'
   | 'inventories'
   | 'warranties'
+  | 'systems'
   | 'vehicles'
   | 'maintenance'
   | 'maintainers'
@@ -26,6 +27,7 @@ interface OverviewViewProps {
       tab?: 'plan' | 'containers';
       containerId?: string;
       vehicleId?: string;
+      systemId?: string;
     },
   ) => void;
   onCompleteTask: (taskId: string) => void;

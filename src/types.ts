@@ -250,6 +250,54 @@ export interface Vehicle {
   updatedAt: string;
 }
 
+export type HomeSystemType =
+  | 'Elettrico'
+  | 'Idraulico'
+  | 'Pavimento radiante'
+  | 'Fotovoltaico'
+  | 'Riscaldamento / Clima'
+  | 'Rete e domotica'
+  | 'Sicurezza / Allarme'
+  | 'Altro';
+
+export interface HomeSystemMapRow {
+  id: string;
+  code?: string;
+  label: string;
+  roomId?: string;
+  zone?: string;
+  spec?: string;
+  notes?: string;
+}
+
+export interface HomeSystemPhoto {
+  id: string;
+  title: string;
+  imageUrl: string;
+  roomId?: string;
+  takenDate?: string; // YYYY-MM-DD
+  notes?: string;
+}
+
+export interface HomeSystem {
+  id: string;
+  name: string;
+  type: HomeSystemType;
+  summary?: string;
+  installDate?: string; // YYYY-MM-DD
+  installerId?: string;
+  roomIds?: string[];
+  assetIds?: string[];
+  documentIds?: string[];
+  emergencyInfo?: string;
+  keySpecs: Record<string, string>;
+  mapRows: HomeSystemMapRow[];
+  photos: HomeSystemPhoto[];
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type UserRole = 'admin' | 'member';
 
 export interface UserPublic {
@@ -291,6 +339,7 @@ export interface DimoraDatabase {
   maintainers: Maintainer[];
   documents: HouseDocument[];
   vehicles: Vehicle[];
+  systems: HomeSystem[];
 }
 
 export interface StorageStats {

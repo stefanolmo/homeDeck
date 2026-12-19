@@ -14,6 +14,10 @@ import type {
   StorageContainer,
   StorageStats,
   AuthStatusResponse,
+  HomeSystem,
+  HomeSystemMapRow,
+  HomeSystemPhoto,
+  HomeSystemType,
   NotificationConfigPublic,
   NotificationStatusResponse,
   UserPublic,
@@ -385,6 +389,74 @@ export const api = {
   deleteVehicleLog: (vehicleId: string, logId: string) =>
     request<{ vehicle: Vehicle }>(
       `/api/vehicles/${encodeURIComponent(vehicleId)}/logs/${encodeURIComponent(logId)}`,
+      { method: 'DELETE' },
+    ),
+
+  // Home Systems (Impianti)
+  createSystem: (payload: {
+    name: string;
+    type: HomeSystemType;
+    summary?: string;
+    installDate?: string;
+    installerId?: string;
+    roomIds?: string[];
+    assetIds?: string[];
+    documentIds?: string[];
+    emergencyInfo?: string;
+    keySpecs?: Record<string, string>;
+    notes?: string;
+  }) => request<HomeSystem>('/api/systems', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSystem: (
+    id: string,
+    payload: Partial<{
+      name: string;
+      type: HomeSystemType;
+      summary: string;
+      installDate: string;
+      installerId: string;
+      roomIds: string[];
+      assetIds: string[];
+      documentIds: string[];
+      emergencyInfo: string;
+      keySpecs: Record<string, string>;
+      notes: string;
+    }>,
+  ) =>
+    request<HomeSystem>(`/api/systems/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteSystem: (id: string) =>
+    request<{ ok: boolean; storage: StorageStats }>(`/api/systems/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createSystemMapRow: (systemId: string, payload: Omit<HomeSystemMapRow, 'id'>) =>
+    request<{ system: HomeSystem; row: HomeSystemMapRow }>(
+      `/api/systems/${encodeURIComponent(systemId)}/map-rows`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  updateSystemMapRow: (
+    systemId: string,
+    rowId: string,
+    payload: Partial<Omit<HomeSystemMapRow, 'id'>>,
+  ) =>
+    request<{ system: HomeSystem; row: HomeSystemMapRow }>(
+      `/api/systems/${encodeURIComponent(systemId)}/map-rows/${encodeURIComponent(rowId)}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+  deleteSystemMapRow: (systemId: string, rowId: string) =>
+    request<{ system: HomeSystem }>(
+      `/api/systems/${encodeURIComponent(systemId)}/map-rows/${encodeURIComponent(rowId)}`,
+      { method: 'DELETE' },
+    ),
+  uploadSystemPhoto: (systemId: string, formData: FormData) =>
+    request<{ system: HomeSystem; photo: HomeSystemPhoto; storage: StorageStats }>(
+      `/api/systems/${encodeURIComponent(systemId)}/photos`,
+      { method: 'POST', body: formData },
+    ),
+  deleteSystemPhoto: (systemId: string, photoId: string) =>
+    request<{ system: HomeSystem; storage: StorageStats }>(
+      `/api/systems/${encodeURIComponent(systemId)}/photos/${encodeURIComponent(photoId)}`,
       { method: 'DELETE' },
     ),
 

@@ -109,6 +109,9 @@ function loadDatabase(): DimoraDatabase {
   if (!Array.isArray(parsed.vehicles)) {
     parsed.vehicles = [];
   }
+  if (!Array.isArray(parsed.systems)) {
+    parsed.systems = [];
+  }
   return parsed;
 }
 
@@ -400,6 +403,40 @@ const vehicleInputSchema = z.object({
   initialTaxDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
 });
 
+const homeSystemTypeSchema = z.enum([
+  'Elettrico',
+  'Idraulico',
+  'Pavimento radiante',
+  'Fotovoltaico',
+  'Riscaldamento / Clima',
+  'Rete e domotica',
+  'Sicurezza / Allarme',
+  'Altro',
+]);
+
+const homeSystemMapRowInputSchema = z.object({
+  code: z.string().max(40).optional(),
+  label: z.string().min(1).max(160),
+  roomId: z.string().max(80).optional(),
+  zone: z.string().max(120).optional(),
+  spec: z.string().max(180).optional(),
+  notes: z.string().max(1000).optional(),
+});
+
+const homeSystemInputSchema = z.object({
+  name: z.string().min(1).max(140),
+  type: homeSystemTypeSchema,
+  summary: z.string().max(600).optional(),
+  installDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  installerId: z.string().max(80).optional(),
+  roomIds: z.array(z.string().max(80)).max(40).optional(),
+  assetIds: z.array(z.string().max(80)).max(60).optional(),
+  documentIds: z.array(z.string().max(80)).max(60).optional(),
+  emergencyInfo: z.string().max(2000).optional(),
+  keySpecs: z.record(z.string().max(80), z.string().max(300)).optional(),
+  notes: z.string().max(3000).optional(),
+});
+
 const backupDatabaseSchema = z.object({
   version: z.number().int().min(1),
   settings: settingsInputSchema,
@@ -414,6 +451,7 @@ const backupDatabaseSchema = z.object({
   maintainers: z.array(z.any()),
   documents: z.array(z.any()),
   vehicles: z.array(z.any()).optional(),
+  systems: z.array(z.any()).optional(),
 });
 
 // Configure multer disk storage with UUID names & MIME allowlist
@@ -475,6 +513,7 @@ function isFileStillReferenced(db: DimoraDatabase, fileName: string): boolean {
   if (db.collections.some((c) => c.coverImageUrl === targetUrl)) return true;
   if (db.storageContainers.some((s) => s.imageUrl === targetUrl)) return true;
   if (db.vehicles.some((v) => v.imageUrl === targetUrl)) return true;
+  if (db.systems.some((sys) => (sys.photos || []).some((p) => p.imageUrl === targetUrl))) return true;
   if (db.settings.heroImageUrl === targetUrl) return true;
   return false;
 }
@@ -1028,6 +1067,12 @@ async function startServer() {
     db.assets = db.assets.map((a) => (a.roomId === roomId ? { ...a, roomId: undefined } : a));
     db.maintenanceTasks = db.maintenanceTasks.map((t) => (t.roomId === roomId ? { ...t, roomId: undefined } : t));
     db.documents = db.documents.map((d) => (d.roomId === roomId ? { ...d, roomId: undefined } : d));
+    db.systems = db.systems.map((sys) => ({
+      ...sys,
+      roomIds: sys.roomIds?.filter((id) => id !== roomId),
+      mapRows: (sys.mapRows || []).map((row) => (row.roomId === roomId ? { ...row, roomId: undefined } : row)),
+      photos: (sys.photos || []).map((p) => (p.roomId === roomId ? { ...p, roomId: undefined } : p)),
+    }));
     saveDatabase(db);
     res.json({ ok: true });
   });
@@ -1339,6 +1384,10 @@ async function startServer() {
     db.assets = db.assets.filter((a) => a.id !== id);
     db.maintenanceTasks = db.maintenanceTasks.map((t) => (t.assetId === id ? { ...t, assetId: undefined } : t));
     db.documents = db.documents.map((d) => (d.assetId === id ? { ...d, assetId: undefined } : d));
+    db.systems = db.systems.map((sys) => ({
+      ...sys,
+      assetIds: sys.assetIds?.filter((aId) => aId !== id),
+    }));
     saveDatabase(db);
     res.json({ ok: true });
   });
@@ -1459,6 +1508,7 @@ async function startServer() {
     db.maintainers = db.maintainers.filter((m) => m.id !== id);
     db.assets = db.assets.map((a) => (a.maintainerId === id ? { ...a, maintainerId: undefined } : a));
     db.maintenanceTasks = db.maintenanceTasks.map((t) => (t.maintainerId === id ? { ...t, maintainerId: undefined } : t));
+    db.systems = db.systems.map((sys) => (sys.installerId === id ? { ...sys, installerId: undefined } : sys));
     saveDatabase(db);
     res.json({ ok: true });
   });
@@ -1534,6 +1584,10 @@ async function startServer() {
     db.items = db.items.map((i) => ({
       ...i,
       documentIds: i.documentIds?.filter((id) => id !== removed.id),
+    }));
+    db.systems = db.systems.map((sys) => ({
+      ...sys,
+      documentIds: sys.documentIds?.filter((id) => id !== removed.id),
     }));
     cleanupOrphanFile(db, removed.fileName);
     saveDatabase(db);
@@ -1925,6 +1979,221 @@ async function startServer() {
     res.json({ vehicle });
   });
 
+  // Home Systems (Impianti: elettrico, idraulico, radiante, fotovoltaico, rete, ecc.)
+  app.post('/api/systems', (req, res) => {
+    const parsed = homeSystemInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Compila nome e tipologia dell’impianto' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const p = parsed.data;
+    const system = {
+      id: newId('sys'),
+      name: p.name.trim(),
+      type: p.type,
+      summary: p.summary?.trim() || undefined,
+      installDate: p.installDate || undefined,
+      installerId: p.installerId || undefined,
+      roomIds: p.roomIds ? Array.from(new Set(p.roomIds.filter(Boolean))) : [],
+      assetIds: p.assetIds ? Array.from(new Set(p.assetIds.filter(Boolean))) : [],
+      documentIds: p.documentIds ? Array.from(new Set(p.documentIds.filter(Boolean))) : [],
+      emergencyInfo: p.emergencyInfo?.trim() || undefined,
+      keySpecs: p.keySpecs || {},
+      mapRows: [],
+      photos: [],
+      notes: p.notes?.trim() || undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.systems.push(system);
+    saveDatabase(db);
+    res.status(201).json(system);
+  });
+
+  app.put('/api/systems/:id', (req, res) => {
+    const idx = db.systems.findIndex((s) => s.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Impianto non trovato' });
+      return;
+    }
+    const parsed = homeSystemInputSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati aggiornamento impianto non validi' });
+      return;
+    }
+    const curr = db.systems[idx];
+    const p = parsed.data;
+    db.systems[idx] = {
+      ...curr,
+      name: p.name !== undefined ? p.name.trim() : curr.name,
+      type: p.type ?? curr.type,
+      summary: p.summary !== undefined ? p.summary.trim() || undefined : curr.summary,
+      installDate: p.installDate !== undefined ? p.installDate || undefined : curr.installDate,
+      installerId: p.installerId !== undefined ? p.installerId || undefined : curr.installerId,
+      roomIds: p.roomIds !== undefined ? Array.from(new Set(p.roomIds.filter(Boolean))) : curr.roomIds,
+      assetIds: p.assetIds !== undefined ? Array.from(new Set(p.assetIds.filter(Boolean))) : curr.assetIds,
+      documentIds:
+        p.documentIds !== undefined ? Array.from(new Set(p.documentIds.filter(Boolean))) : curr.documentIds,
+      emergencyInfo: p.emergencyInfo !== undefined ? p.emergencyInfo.trim() || undefined : curr.emergencyInfo,
+      keySpecs: p.keySpecs !== undefined ? p.keySpecs : curr.keySpecs,
+      notes: p.notes !== undefined ? p.notes.trim() || undefined : curr.notes,
+      updatedAt: new Date().toISOString(),
+    };
+    saveDatabase(db);
+    res.json(db.systems[idx]);
+  });
+
+  app.delete('/api/systems/:id', (req, res) => {
+    const idx = db.systems.findIndex((s) => s.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Impianto non trovato' });
+      return;
+    }
+    const [removed] = db.systems.splice(idx, 1);
+    for (const photo of removed.photos || []) {
+      const fileName = extractUploadedFileName(photo.imageUrl);
+      if (fileName) cleanupOrphanFile(db, fileName);
+    }
+    saveDatabase(db);
+    res.json({ ok: true, storage: getStorageStats() });
+  });
+
+  app.post('/api/systems/:id/map-rows', (req, res) => {
+    const system = db.systems.find((s) => s.id === req.params.id);
+    if (!system) {
+      res.status(404).json({ error: 'Impianto non trovato' });
+      return;
+    }
+    const parsed = homeSystemMapRowInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Compila la descrizione della riga tecnica' });
+      return;
+    }
+    const p = parsed.data;
+    const row = {
+      id: newId('srow'),
+      code: p.code?.trim() || undefined,
+      label: p.label.trim(),
+      roomId: p.roomId || undefined,
+      zone: p.zone?.trim() || undefined,
+      spec: p.spec?.trim() || undefined,
+      notes: p.notes?.trim() || undefined,
+    };
+    system.mapRows.push(row);
+    system.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.status(201).json({ system, row });
+  });
+
+  app.put('/api/systems/:id/map-rows/:rowId', (req, res) => {
+    const system = db.systems.find((s) => s.id === req.params.id);
+    if (!system) {
+      res.status(404).json({ error: 'Impianto non trovato' });
+      return;
+    }
+    const rIdx = system.mapRows.findIndex((r) => r.id === req.params.rowId);
+    if (rIdx === -1) {
+      res.status(404).json({ error: 'Riga non trovata' });
+      return;
+    }
+    const parsed = homeSystemMapRowInputSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati aggiornamento riga non validi' });
+      return;
+    }
+    const curr = system.mapRows[rIdx];
+    const p = parsed.data;
+    system.mapRows[rIdx] = {
+      ...curr,
+      code: p.code !== undefined ? p.code.trim() || undefined : curr.code,
+      label: p.label !== undefined ? p.label.trim() : curr.label,
+      roomId: p.roomId !== undefined ? p.roomId || undefined : curr.roomId,
+      zone: p.zone !== undefined ? p.zone.trim() || undefined : curr.zone,
+      spec: p.spec !== undefined ? p.spec.trim() || undefined : curr.spec,
+      notes: p.notes !== undefined ? p.notes.trim() || undefined : curr.notes,
+    };
+    system.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ system, row: system.mapRows[rIdx] });
+  });
+
+  app.delete('/api/systems/:id/map-rows/:rowId', (req, res) => {
+    const system = db.systems.find((s) => s.id === req.params.id);
+    if (!system) {
+      res.status(404).json({ error: 'Impianto non trovato' });
+      return;
+    }
+    system.mapRows = system.mapRows.filter((r) => r.id !== req.params.rowId);
+    system.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ system });
+  });
+
+  app.post('/api/systems/:id/photos', uploadImage.single('image'), (req, res) => {
+    const system = db.systems.find((s) => s.id === req.params.id);
+    if (!system) {
+      if (req.file) {
+        const p = resolveSafeUploadPath(req.file.filename);
+        if (p && fs.existsSync(p)) fs.unlinkSync(p);
+      }
+      res.status(404).json({ error: 'Impianto non trovato' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Seleziona un file immagine (JPG, PNG, WebP o GIF)' });
+      return;
+    }
+    const title =
+      typeof req.body.title === 'string' && req.body.title.trim()
+        ? req.body.title.trim().slice(0, 140)
+        : sanitizeDisplayFilename(req.file.originalname);
+    const roomId =
+      typeof req.body.roomId === 'string' && req.body.roomId.trim()
+        ? req.body.roomId.trim().slice(0, 80)
+        : undefined;
+    const takenDate =
+      typeof req.body.takenDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.takenDate)
+        ? req.body.takenDate
+        : undefined;
+    const notes =
+      typeof req.body.notes === 'string' && req.body.notes.trim()
+        ? req.body.notes.trim().slice(0, 1000)
+        : undefined;
+
+    const photo = {
+      id: newId('sphoto'),
+      title,
+      imageUrl: `/api/files/${encodeURIComponent(req.file.filename)}`,
+      roomId,
+      takenDate,
+      notes,
+    };
+    system.photos.unshift(photo);
+    system.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.status(201).json({ system, photo, storage: getStorageStats() });
+  });
+
+  app.delete('/api/systems/:id/photos/:photoId', (req, res) => {
+    const system = db.systems.find((s) => s.id === req.params.id);
+    if (!system) {
+      res.status(404).json({ error: 'Impianto non trovato' });
+      return;
+    }
+    const target = system.photos.find((p) => p.id === req.params.photoId);
+    if (!target) {
+      res.status(404).json({ error: 'Foto non trovata' });
+      return;
+    }
+    system.photos = system.photos.filter((p) => p.id !== req.params.photoId);
+    const fileName = extractUploadedFileName(target.imageUrl);
+    if (fileName) cleanupOrphanFile(db, fileName);
+    system.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ system, storage: getStorageStats() });
+  });
+
   // Backup export & import (Admin only)
   app.get('/api/backup/export', requireAdmin, (_req, res) => {
     const dateStamp = new Date().toISOString().slice(0, 10);
@@ -1945,6 +2214,7 @@ async function startServer() {
         ? parsed.data.storageContainers
         : [],
       vehicles: Array.isArray(parsed.data.vehicles) ? parsed.data.vehicles : [],
+      systems: Array.isArray(parsed.data.systems) ? parsed.data.systems : [],
     };
     saveDatabase(db);
     res.json({ db, storage: getStorageStats() });
