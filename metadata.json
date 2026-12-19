@@ -1,0 +1,6 @@
+{
+  "name": "Dimora",
+  "description": "Gestione domestica self-hosted con planimetrie interattive, inventari personalizzabili, garanzie, manutenzioni e archivio manuali.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

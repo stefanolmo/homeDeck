@@ -1,0 +1,24 @@
+# YAML per TrueNAS SCALE (Apps -> Discover Apps -> Custom App / Install via YAML)
+# Prima dell'avvio crea il dataset (es. /mnt/pool/apps/dimora/data) con permessi UID/GID 1000:1000
+
+services:
+  dimora:
+    image: dimora:latest
+    container_name: dimora
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "3080:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATA_DIR: /data
+      TZ: Europe/Rome
+    volumes:
+      - /mnt/pool/apps/dimora/data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

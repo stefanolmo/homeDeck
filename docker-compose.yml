@@ -1,0 +1,26 @@
+# Docker Compose per Ubuntu 26.04 (ambiente test / locale)
+# Avvio: docker compose up -d --build
+# Accesso: http://localhost:3000
+
+services:
+  dimora:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dimora
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATA_DIR: /data
+      TZ: Europe/Rome
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
