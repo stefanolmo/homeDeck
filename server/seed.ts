@@ -428,7 +428,7 @@ export function createSeedDatabase(): DimoraDatabase {
           seriale: 'NAS-TN-2025-01',
           assicurato: true,
         },
-        notes: 'Pool mirror ZFS 2x8TB per backup Dimora, foto e documenti.',
+        notes: 'Pool mirror ZFS 2x8TB per backup Home Deck, foto e documenti.',
         createdAt: now,
         updatedAt: now,
       },

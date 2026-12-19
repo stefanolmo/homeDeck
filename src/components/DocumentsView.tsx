@@ -128,12 +128,12 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
           if (dropped) openUploadWithFile(dropped);
         }}
         className={`border border-dashed rounded-lg px-6 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
-          dragActive ? 'border-[#1E4D6B] bg-[#ECF3F7]' : 'border-slate-300 bg-white'
+          dragActive ? 'border-[var(--accent)] ui-accent-soft' : 'ui-border bg-[var(--surface)]'
         }`}
       >
         <div>
-          <p className="text-sm font-semibold text-[#0F172A]">Archivio manuali e documenti di casa</p>
-          <p className="mt-0.5 text-xs text-[#64748B]">
+          <p className="text-sm font-semibold ui-ink">Archivio manuali e documenti di casa</p>
+          <p className="mt-0.5 text-xs ui-subtle">
             Trascina qui PDF, fatture, certificazioni impianti o foto (JPG, PNG, WebP · max 25 MB).
           </p>
         </div>
@@ -152,7 +152,7 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-4 py-2 text-sm font-medium text-white bg-[#1E4D6B] hover:bg-[#163B52] rounded-md inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-md inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <Upload className="w-4 h-4" />
             Carica file
@@ -163,19 +163,19 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 ui-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cerca titolo, nome file o note..."
-            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-[#E2E6EC] rounded-md focus:outline-none focus:border-[#1E4D6B]"
+            className="w-full pl-9 pr-3 py-2 text-sm ui-surface border rounded-lg focus:outline-none focus:border-[var(--accent)]"
           />
         </div>
         <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
-          className="px-3 py-2 text-sm bg-white border border-[#E2E6EC] rounded-md sm:w-64"
+          className="px-3 py-2 text-sm ui-surface border rounded-lg sm:w-64"
         >
           <option value="">Tutte le categorie</option>
           {DOC_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -192,20 +192,20 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
           onAction={() => setUploadOpen(true)}
         />
       ) : (
-        <div className="bg-white border border-[#E2E6EC] rounded-lg overflow-hidden">
+        <div className="ui-surface border rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#E2E6EC] bg-slate-50/70">
-                  <th className="py-3 px-4 text-xs font-semibold text-[#475569]">Documento</th>
-                  <th className="py-3 px-4 text-xs font-semibold text-[#475569] whitespace-nowrap">Categoria</th>
-                  <th className="py-3 px-4 text-xs font-semibold text-[#475569] whitespace-nowrap">Collegamento</th>
-                  <th className="py-3 px-4 text-xs font-semibold text-[#475569] text-right whitespace-nowrap">Dimensione</th>
-                  <th className="py-3 px-4 text-xs font-semibold text-[#475569] whitespace-nowrap">Caricato</th>
-                  <th className="py-3 px-4 text-xs font-semibold text-[#475569] text-right whitespace-nowrap">Azioni</th>
+                <tr className="border-b ui-border ui-surface-muted">
+                  <th className="py-3 px-4 text-xs font-semibold ui-muted">Documento</th>
+                  <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Categoria</th>
+                  <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Collegamento</th>
+                  <th className="py-3 px-4 text-xs font-semibold ui-muted text-right whitespace-nowrap">Dimensione</th>
+                  <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Caricato</th>
+                  <th className="py-3 px-4 text-xs font-semibold ui-muted text-right whitespace-nowrap">Azioni</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E6EC]">
+              <tbody className="divide-y ui-divider">
                 {filtered.map((doc) => {
                   const isPdf = doc.mimeType === 'application/pdf';
                   const downloadUrl = isSafeHref(doc.url)
@@ -215,7 +215,7 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
                     : undefined;
 
                   return (
-                    <tr key={doc.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={doc.id} className="hover:ui-surface-muted transition-colors">
                       <td className="py-3.5 px-4 min-w-[240px]">
                         <button
                           type="button"
@@ -223,20 +223,20 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
                           className="flex items-start gap-2.5 text-left group"
                         >
                           {isPdf ? (
-                            <FileText className="w-4 h-4 text-[#B91C1C] mt-0.5 shrink-0" />
+                            <FileText className="w-4 h-4 ui-danger mt-0.5 shrink-0" />
                           ) : (
-                            <FileImage className="w-4 h-4 text-[#1E4D6B] mt-0.5 shrink-0" />
+                            <FileImage className="w-4 h-4 ui-accent-text mt-0.5 shrink-0" />
                           )}
                           <div className="min-w-0">
-                            <p className="text-sm font-medium text-[#0F172A] group-hover:text-[#1E4D6B] truncate">
+                            <p className="text-sm font-medium ui-ink group-hover:text-[var(--accent-ink)] truncate">
                               {doc.title}
                             </p>
-                            <p className="text-xs text-[#64748B] truncate font-mono">{doc.originalName}</p>
+                            <p className="text-xs ui-subtle truncate font-mono">{doc.originalName}</p>
                           </div>
                         </button>
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-[#475569] whitespace-nowrap">{doc.category}</td>
-                      <td className="py-3.5 px-4 text-xs text-[#64748B] whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-xs ui-muted whitespace-nowrap">{doc.category}</td>
+                      <td className="py-3.5 px-4 text-xs ui-subtle whitespace-nowrap">
                         {[
                           doc.roomId ? roomMap.get(doc.roomId) : '',
                           doc.assetId ? assetMap.get(doc.assetId) : '',
@@ -244,10 +244,10 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
                           .filter(Boolean)
                           .join(' · ') || '—'}
                       </td>
-                      <td className="py-3.5 px-4 text-xs font-mono tabular-nums text-right text-[#64748B] whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-xs font-mono tabular-nums text-right ui-subtle whitespace-nowrap">
                         {formatBytes(doc.sizeBytes)}
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-[#64748B] whitespace-nowrap tabular-nums">
+                      <td className="py-3.5 px-4 text-xs ui-subtle whitespace-nowrap tabular-nums">
                         {formatDateIT(doc.uploadedAt)}
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
@@ -256,7 +256,7 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
                             type="button"
                             onClick={() => setPreviewDoc(doc)}
                             aria-label={`Anteprima ${doc.title}`}
-                            className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 rounded-md"
+                            className="p-1.5 ui-subtle hover:text-[var(--ink)] ui-row-hover rounded-md"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
@@ -265,7 +265,7 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
                               href={downloadUrl}
                               download={doc.originalName}
                               aria-label={`Scarica ${doc.title}`}
-                              className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 rounded-md inline-flex"
+                              className="p-1.5 ui-subtle hover:text-[var(--ink)] ui-row-hover rounded-md inline-flex"
                             >
                               <Download className="w-3.5 h-3.5" />
                             </a>
@@ -274,7 +274,7 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
                             type="button"
                             onClick={() => handleDelete(doc)}
                             aria-label={`Elimina ${doc.title}`}
-                            className="p-1.5 text-[#64748B] hover:text-[#B91C1C] hover:bg-red-50 rounded-md"
+                            className="p-1.5 ui-subtle hover:text-[var(--status-danger)] hover:bg-red-500/15 rounded-md"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -299,7 +299,7 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
       >
         <form onSubmit={handleUpload} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">File (PDF, JPG, PNG, WebP) *</label>
+            <label className="block text-xs font-medium ui-muted mb-1">File (PDF, JPG, PNG, WebP) *</label>
             <input
               type="file"
               required={!file}
@@ -314,44 +314,44 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
                   }));
                 }
               }}
-              className="w-full text-sm text-[#475569] file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-[#ECF3F7] file:text-[#1E4D6B]"
+              className="w-full text-sm ui-muted file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-[var(--accent-soft)] file:text-[var(--accent-ink)]"
             />
             {file && (
-              <p className="mt-1 text-xs text-[#64748B] font-mono tabular-nums">
+              <p className="mt-1 text-xs ui-subtle font-mono tabular-nums">
                 {file.name} · {formatBytes(file.size)}
               </p>
             )}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">Titolo documento *</label>
+            <label className="block text-xs font-medium ui-muted mb-1">Titolo documento *</label>
             <input
               type="text"
               required
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
               placeholder="es. Manuale caldaia Viessmann Vitodens 100"
-              className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md"
+              className="w-full px-3 py-2 text-sm border ui-border rounded-md"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Categoria</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Categoria</label>
               <select
                 value={form.category}
                 onChange={(e) => setForm({ ...form, category: e.target.value as DocumentCategory })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md bg-white"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)]"
               >
                 {DOC_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Stanza</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Stanza</label>
               <select
                 value={form.roomId}
                 onChange={(e) => setForm({ ...form, roomId: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md bg-white"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)]"
               >
                 <option value="">Nessuna</option>
                 {db.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
@@ -360,11 +360,11 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">Impianto / Elettrodomestico collegato</label>
+            <label className="block text-xs font-medium ui-muted mb-1">Impianto / Elettrodomestico collegato</label>
             <select
               value={form.assetId}
               onChange={(e) => setForm({ ...form, assetId: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md bg-white"
+              className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)]"
             >
               <option value="">Nessuno</option>
               {db.assets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -372,20 +372,20 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">Note</label>
+            <label className="block text-xs font-medium ui-muted mb-1">Note</label>
             <textarea
               rows={2}
               value={form.notes}
               onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md"
+              className="w-full px-3 py-2 text-sm border ui-border rounded-md"
             />
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setUploadOpen(false)} className="px-4 py-2 text-sm font-medium text-[#475569] hover:bg-slate-100 rounded-md">
+            <button type="button" onClick={() => setUploadOpen(false)} className="px-4 py-2 text-sm font-medium ui-muted ui-row-hover rounded-md">
               Annulla
             </button>
-            <button type="submit" disabled={uploading} className="px-4 py-2 text-sm font-medium text-white bg-[#1E4D6B] hover:bg-[#163B52] rounded-md disabled:opacity-60">
+            <button type="submit" disabled={uploading} className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-md disabled:opacity-60">
               {uploading ? 'Caricamento...' : 'Salva documento'}
             </button>
           </div>
@@ -406,10 +406,10 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
               <iframe
                 title={previewDoc.title}
                 src={previewDoc.url}
-                className="w-full h-[65vh] border border-[#E2E6EC] rounded-md bg-slate-50"
+                className="w-full h-[65vh] border ui-border rounded-lg ui-surface-muted"
               />
             ) : (
-              <div className="flex justify-center bg-[#F8FAFC] border border-[#E2E6EC] rounded-md p-3">
+              <div className="flex justify-center ui-surface-muted border ui-border rounded-md p-3">
                 <img
                   src={previewDoc.url}
                   alt={previewDoc.title}
@@ -418,7 +418,7 @@ export function DocumentsView({ db, onRefresh, onToast }: DocumentsViewProps) {
                 />
               </div>
             )}
-            {previewDoc.notes && <p className="text-sm text-[#475569]">{previewDoc.notes}</p>}
+            {previewDoc.notes && <p className="text-sm ui-muted">{previewDoc.notes}</p>}
           </div>
         )}
       </Modal>

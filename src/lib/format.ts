@@ -141,7 +141,7 @@ export function exportCollectionToCSV(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `dimora-${collection.slug}-${todayISO()}.csv`;
+  a.download = `home-deck-${collection.slug}-${todayISO()}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

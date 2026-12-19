@@ -305,7 +305,7 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
-      app: 'dimora',
+      app: 'home-deck',
       dataDir: DATA_DIR,
       timestamp: new Date().toISOString(),
     });
@@ -608,6 +608,11 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
     db.assets.unshift(asset);
+    if (asset.documentIds && asset.documentIds.length > 0) {
+      db.documents = db.documents.map((d) =>
+        asset.documentIds!.includes(d.id) && !d.assetId ? { ...d, assetId: asset.id } : d,
+      );
+    }
     saveDatabase(db);
     res.status(201).json(asset);
   });
@@ -623,7 +628,23 @@ async function startServer() {
       res.status(400).json({ error: 'Dati aggiornamento non validi' });
       return;
     }
-    db.assets[idx] = { ...db.assets[idx], ...parsed.data };
+    const prevAsset = db.assets[idx];
+    const nextAsset = { ...prevAsset, ...parsed.data };
+    db.assets[idx] = nextAsset;
+
+    if (parsed.data.documentIds !== undefined) {
+      const nextSet = new Set(parsed.data.documentIds);
+      db.documents = db.documents.map((d) => {
+        if (nextSet.has(d.id)) {
+          return { ...d, assetId: nextAsset.id };
+        }
+        if (d.assetId === nextAsset.id) {
+          return { ...d, assetId: undefined };
+        }
+        return d;
+      });
+    }
+
     saveDatabase(db);
     res.json(db.assets[idx]);
   });
@@ -798,6 +819,18 @@ async function startServer() {
       notes,
     };
     db.documents.unshift(doc);
+    if (assetId) {
+      const asset = db.assets.find((a) => a.id === assetId);
+      if (asset) {
+        asset.documentIds = Array.from(new Set([...(asset.documentIds || []), doc.id]));
+      }
+    }
+    if (itemId) {
+      const item = db.items.find((i) => i.id === itemId);
+      if (item) {
+        item.documentIds = Array.from(new Set([...(item.documentIds || []), doc.id]));
+      }
+    }
     saveDatabase(db);
     res.status(201).json({ document: doc, storage: getStorageStats() });
   });
@@ -826,7 +859,7 @@ async function startServer() {
   app.get('/api/backup/export', (_req, res) => {
     const dateStamp = new Date().toISOString().slice(0, 10);
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="dimora-backup-${dateStamp}.json"`);
+    res.setHeader('Content-Disposition', `attachment; filename="home-deck-backup-${dateStamp}.json"`);
     res.send(JSON.stringify(db, null, 2));
   });
 
@@ -875,11 +908,11 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Dimora server listening on http://0.0.0.0:${PORT} (DATA_DIR=${DATA_DIR})`);
+    console.log(`Home Deck server listening on http://0.0.0.0:${PORT} (DATA_DIR=${DATA_DIR})`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start Dimora server:', err);
+  console.error('Failed to start Home Deck server:', err);
   process.exit(1);
 });

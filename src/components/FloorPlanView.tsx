@@ -218,8 +218,8 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
               }}
               className={`px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 border ${
                 fp.id === currentPlan.id
-                  ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                  : 'bg-white text-[#475569] border-[#E2E6EC] hover:text-[#0F172A]'
+                  ? 'ui-accent-btn border-transparent'
+                  : 'bg-[var(--surface)] ui-muted ui-border hover:text-[var(--ink)]'
               }`}
             >
               {fp.name} · {fp.level}
@@ -228,7 +228,7 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
           <button
             type="button"
             onClick={() => setPlanModalOpen(true)}
-            className="px-3 py-2 text-sm font-medium text-[#1E4D6B] hover:bg-[#ECF3F7] rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="px-3 py-2 text-sm font-medium ui-accent-text hover:ui-accent-soft rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Upload className="w-4 h-4" />
             Nuova planimetria
@@ -244,8 +244,8 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
             }}
             className={`px-3.5 py-2 text-sm font-medium rounded-md border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
               editPinsMode
-                ? 'bg-[#ECF3F7] text-[#1E4D6B] border-[#1E4D6B]/40'
-                : 'bg-white text-[#475569] border-[#E2E6EC] hover:text-[#0F172A]'
+                ? 'ui-accent-soft border-[var(--accent)]/40'
+                : 'bg-[var(--surface)] ui-muted ui-border hover:text-[var(--ink)]'
             }`}
           >
             <Move className="w-4 h-4" />
@@ -255,7 +255,7 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
           <button
             type="button"
             onClick={openNewRoomModal}
-            className="px-4 py-2 text-sm font-medium text-white bg-[#1E4D6B] hover:bg-[#163B52] rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             Aggiungi stanza
@@ -265,15 +265,15 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
 
       {/* Main Split: Floor Plan + Rooms List */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        <div className="xl:col-span-8 bg-white border border-[#E2E6EC] rounded-lg overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-[#E2E6EC]">
+        <div className="xl:col-span-8 ui-surface border rounded-xl overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b ui-border">
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-[#0F172A] truncate">
+              <p className="text-sm font-semibold ui-ink truncate">
                 {currentPlan.name}
-                <span className="ml-2 text-xs font-normal text-[#64748B]">{currentPlan.level}</span>
+                <span className="ml-2 text-xs font-normal ui-subtle">{currentPlan.level}</span>
               </p>
               {editPinsMode && (
-                <p className="text-xs text-[#1E4D6B] mt-0.5">
+                <p className="text-xs ui-accent-text mt-0.5">
                   {placingRoomId
                     ? `Clicca sulla planimetria per posizionare "${db.rooms.find((r) => r.id === placingRoomId)?.name || ''}"`
                     : 'Seleziona una stanza dall’elenco a destra per posizionarla o spostarla.'}
@@ -296,7 +296,7 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                 type="button"
                 onClick={() => replaceInputRef.current?.click()}
                 disabled={uploading}
-                className="px-2.5 py-1.5 text-xs font-medium text-[#475569] hover:text-[#0F172A] hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0"
+                className="px-2.5 py-1.5 text-xs font-medium ui-muted hover:text-[var(--ink)] ui-row-hover rounded-md transition-colors whitespace-nowrap shrink-0"
               >
                 Sostituisci file
               </button>
@@ -304,18 +304,18 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                 type="button"
                 onClick={() => setZoom((z) => Math.max(0.75, +(z - 0.15).toFixed(2)))}
                 aria-label="Riduci zoom"
-                className="p-1.5 text-[#475569] hover:text-[#0F172A] hover:bg-slate-100 rounded-md"
+                className="p-1.5 ui-muted hover:text-[var(--ink)] ui-row-hover rounded-md"
               >
                 <ZoomOut className="w-4 h-4" />
               </button>
-              <span className="text-xs font-mono tabular-nums text-[#64748B] w-11 text-center">
+              <span className="text-xs font-mono tabular-nums ui-subtle w-11 text-center">
                 {Math.round(zoom * 100)}%
               </span>
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.min(2.2, +(z + 0.15).toFixed(2)))}
                 aria-label="Aumenta zoom"
-                className="p-1.5 text-[#475569] hover:text-[#0F172A] hover:bg-slate-100 rounded-md"
+                className="p-1.5 ui-muted hover:text-[var(--ink)] ui-row-hover rounded-md"
               >
                 <ZoomIn className="w-4 h-4" />
               </button>
@@ -323,16 +323,16 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                 type="button"
                 onClick={() => setZoom(1)}
                 aria-label="Ripristina zoom"
-                className="p-1.5 text-[#475569] hover:text-[#0F172A] hover:bg-slate-100 rounded-md"
+                className="p-1.5 ui-muted hover:text-[var(--ink)] ui-row-hover rounded-md"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          <div className="overflow-auto bg-[#F8FAFC] p-4 max-h-[620px]">
+          <div className="overflow-auto ui-surface-muted p-4 max-h-[620px]">
             {isPdfPlan ? (
-              <div className="w-full h-[540px] border border-[#E2E6EC] rounded-md overflow-hidden bg-white">
+              <div className="w-full h-[540px] border ui-border rounded-md overflow-hidden bg-[var(--surface)]">
                 <iframe
                   title={currentPlan.name}
                   src={isSafeHref(currentPlan.imageUrl) ? currentPlan.imageUrl : undefined}
@@ -351,7 +351,7 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                   src={isSafeHref(currentPlan.imageUrl) ? currentPlan.imageUrl : undefined}
                   alt={`Planimetria ${currentPlan.name}`}
                   referrerPolicy="no-referrer"
-                  className="w-full h-auto block rounded-md border border-[#E2E6EC] bg-white"
+                  className="w-full h-auto block rounded-md border ui-border bg-[var(--surface)]"
                   draggable={false}
                 />
 
@@ -378,13 +378,13 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                         style={{ left: `${room.pinX}%`, top: `${room.pinY}%` }}
                         className={`absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md text-xs font-medium shadow-sm transition-transform hover:scale-105 whitespace-nowrap border ${
                           isSelected
-                            ? 'bg-[#1E4D6B] text-white border-[#1E4D6B] z-20'
-                            : 'bg-white/95 text-[#0F172A] border-slate-300 z-10'
+                            ? 'ui-accent-btn border-[var(--accent)] z-20'
+                            : 'bg-[var(--surface)]/95 ui-ink ui-border z-10'
                         }`}
                       >
                         <span>{room.name}</span>
                         {count > 0 && (
-                          <span className={`ml-1.5 font-mono tabular-nums ${isSelected ? 'text-white/80' : 'text-[#64748B]'}`}>
+                          <span className={`ml-1.5 font-mono tabular-nums ${isSelected ? 'text-white/80' : 'ui-subtle'}`}>
                             {count}
                           </span>
                         )}
@@ -395,27 +395,27 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
             )}
           </div>
           {currentPlan.notes && (
-            <div className="px-5 py-3 border-t border-[#E2E6EC] text-xs text-[#64748B]">
+            <div className="px-5 py-3 border-t ui-border text-xs ui-subtle">
               {currentPlan.notes}
             </div>
           )}
         </div>
 
         {/* Rooms list */}
-        <div className="xl:col-span-4 bg-white border border-[#E2E6EC] rounded-lg overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#E2E6EC] flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-[#0F172A]">Stanze del piano</h2>
-            <span className="text-xs font-mono tabular-nums text-[#64748B]">
+        <div className="xl:col-span-4 ui-surface border rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b ui-border flex items-center justify-between">
+            <h2 className="text-sm font-semibold ui-ink">Stanze del piano</h2>
+            <span className="text-xs font-mono tabular-nums ui-subtle">
               {planRooms.reduce((s, r) => s + (r.areaSqm || 0), 0)} m²
             </span>
           </div>
 
           {planRooms.length === 0 ? (
             <div className="px-5 py-8 text-center">
-              <p className="text-sm text-[#64748B]">Nessuna stanza ancora registrata per questa planimetria.</p>
+              <p className="text-sm ui-subtle">Nessuna stanza ancora registrata per questa planimetria.</p>
             </div>
           ) : (
-            <div className="divide-y divide-[#E2E6EC]">
+            <div className="divide-y ui-divider">
               {planRooms.map((room) => {
                 const itemsCount = db.items.filter((i) => i.roomId === room.id).length;
                 const assetsCount = db.assets.filter((a) => a.roomId === room.id).length;
@@ -425,7 +425,7 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                   <div
                     key={room.id}
                     className={`px-5 py-3.5 flex items-center justify-between gap-3 transition-colors ${
-                      isPlacing ? 'bg-[#ECF3F7]' : 'hover:bg-slate-50/70'
+                      isPlacing ? 'ui-accent-soft' : 'hover:ui-surface-muted'
                     }`}
                   >
                     <button
@@ -439,8 +439,8 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                       }}
                       className="text-left min-w-0 flex-1"
                     >
-                      <p className="text-sm font-medium text-[#0F172A] truncate">{room.name}</p>
-                      <p className="mt-0.5 text-xs text-[#64748B] tabular-nums">
+                      <p className="text-sm font-medium ui-ink truncate">{room.name}</p>
+                      <p className="mt-0.5 text-xs ui-subtle tabular-nums">
                         {room.type}
                         {room.areaSqm ? ` · ${room.areaSqm} m²` : ''}
                         {` · ${itemsCount + assetsCount} elementi`}
@@ -453,7 +453,7 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                         type="button"
                         onClick={() => openEditRoomModal(room)}
                         aria-label={`Modifica ${room.name}`}
-                        className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 rounded-md"
+                        className="p-1.5 ui-subtle hover:text-[var(--ink)] ui-row-hover rounded-md"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -461,7 +461,7 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                         type="button"
                         onClick={() => handleDeleteRoom(room)}
                         aria-label={`Elimina ${room.name}`}
-                        className="p-1.5 text-[#64748B] hover:text-[#B91C1C] hover:bg-red-50 rounded-md"
+                        className="p-1.5 ui-subtle hover:text-[var(--status-danger)] hover:bg-red-500/15 rounded-md"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -488,7 +488,7 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
         {activeRoom && (
           <div className="space-y-6">
             {activeRoom.notes && (
-              <p className="text-sm text-[#475569] leading-relaxed">{activeRoom.notes}</p>
+              <p className="text-sm ui-muted leading-relaxed">{activeRoom.notes}</p>
             )}
 
             <div className="flex items-center gap-2">
@@ -499,36 +499,36 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                   setPlacingRoomId(activeRoom.id);
                   setActiveRoomId(null);
                 }}
-                className="px-3 py-1.5 text-xs font-medium text-[#1E4D6B] border border-[#E2E6EC] hover:bg-[#ECF3F7] rounded-md whitespace-nowrap"
+                className="px-3 py-1.5 text-xs font-medium ui-accent-text border ui-border hover:ui-accent-soft rounded-md whitespace-nowrap"
               >
                 Sposta segnaposto
               </button>
               <button
                 type="button"
                 onClick={() => openEditRoomModal(activeRoom)}
-                className="px-3 py-1.5 text-xs font-medium text-[#475569] border border-[#E2E6EC] hover:bg-slate-50 rounded-md whitespace-nowrap"
+                className="px-3 py-1.5 text-xs font-medium ui-muted border ui-border ui-row-hover rounded-md whitespace-nowrap"
               >
                 Modifica dettagli
               </button>
             </div>
 
-            <div className="border-t border-[#E2E6EC] pt-4">
-              <h3 className="text-xs font-semibold text-[#64748B] mb-3">
+            <div className="border-t ui-border pt-4">
+              <h3 className="text-xs font-semibold ui-subtle mb-3">
                 Impianti ed elettrodomestici ({roomLinkedAssets.length})
               </h3>
               {roomLinkedAssets.length === 0 ? (
-                <p className="text-xs text-[#64748B]">Nessun apparato assegnato a questa stanza.</p>
+                <p className="text-xs ui-subtle">Nessun apparato assegnato a questa stanza.</p>
               ) : (
-                <div className="divide-y divide-[#E2E6EC]">
+                <div className="divide-y ui-divider">
                   {roomLinkedAssets.map((asset) => {
                     const info = getWarrantyInfo(asset, db.settings.warningDaysAhead);
                     return (
                       <div key={asset.id} className="py-2.5 flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-[#0F172A] truncate">{asset.name}</p>
-                          <p className="text-xs text-[#64748B] truncate">{asset.brand} {asset.model}</p>
+                          <p className="text-sm font-medium ui-ink truncate">{asset.name}</p>
+                          <p className="text-xs ui-subtle truncate">{asset.brand} {asset.model}</p>
                         </div>
-                        <span className={`text-xs font-medium shrink-0 ${info.status === 'scaduta' ? 'text-[#B91C1C]' : info.status === 'scadenza' ? 'text-[#B45309]' : 'text-[#15803D]'}`}>
+                        <span className={`text-xs font-medium shrink-0 ${info.status === 'scaduta' ? 'ui-danger' : info.status === 'scadenza' ? 'ui-warn' : 'ui-ok'}`}>
                           {info.label}
                         </span>
                       </div>
@@ -538,23 +538,23 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
               )}
             </div>
 
-            <div className="border-t border-[#E2E6EC] pt-4">
-              <h3 className="text-xs font-semibold text-[#64748B] mb-3">
+            <div className="border-t ui-border pt-4">
+              <h3 className="text-xs font-semibold ui-subtle mb-3">
                 Oggetti e collezioni ({roomLinkedItems.length})
               </h3>
               {roomLinkedItems.length === 0 ? (
-                <p className="text-xs text-[#64748B]">Nessun elemento catalogato in questa stanza.</p>
+                <p className="text-xs ui-subtle">Nessun elemento catalogato in questa stanza.</p>
               ) : (
-                <div className="divide-y divide-[#E2E6EC]">
+                <div className="divide-y ui-divider">
                   {roomLinkedItems.map((item) => (
                     <div key={item.id} className="py-2.5 flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-[#0F172A] truncate">{item.name}</p>
-                        <p className="text-xs text-[#64748B] truncate">
+                        <p className="text-sm font-medium ui-ink truncate">{item.name}</p>
+                        <p className="text-xs ui-subtle truncate">
                           {collectionNameMap.get(item.collectionId) || 'Inventario'}
                         </p>
                       </div>
-                      <span className="text-xs font-mono tabular-nums text-[#64748B] shrink-0">
+                      <span className="text-xs font-mono tabular-nums ui-subtle shrink-0">
                         x{item.quantity}
                       </span>
                     </div>
@@ -563,30 +563,30 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
               )}
             </div>
 
-            <div className="border-t border-[#E2E6EC] pt-4">
-              <h3 className="text-xs font-semibold text-[#64748B] mb-3">
+            <div className="border-t ui-border pt-4">
+              <h3 className="text-xs font-semibold ui-subtle mb-3">
                 Manutenzioni collegate ({roomLinkedTasks.length})
               </h3>
               {roomLinkedTasks.length === 0 ? (
-                <p className="text-xs text-[#64748B]">Nessuna attività pianificata.</p>
+                <p className="text-xs ui-subtle">Nessuna attività pianificata.</p>
               ) : (
-                <div className="divide-y divide-[#E2E6EC]">
+                <div className="divide-y ui-divider">
                   {roomLinkedTasks.map((t) => (
                     <div key={t.id} className="py-2.5">
-                      <p className="text-sm font-medium text-[#0F172A]">{t.title}</p>
-                      <p className="text-xs text-[#64748B] tabular-nums">Prossima: {formatDateIT(t.nextDueDate)}</p>
+                      <p className="text-sm font-medium ui-ink">{t.title}</p>
+                      <p className="text-xs ui-subtle tabular-nums">Prossima: {formatDateIT(t.nextDueDate)}</p>
                     </div>
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="border-t border-[#E2E6EC] pt-4">
-              <h3 className="text-xs font-semibold text-[#64748B] mb-3">
+            <div className="border-t ui-border pt-4">
+              <h3 className="text-xs font-semibold ui-subtle mb-3">
                 Documenti e manuali ({roomLinkedDocs.length})
               </h3>
               {roomLinkedDocs.length === 0 ? (
-                <p className="text-xs text-[#64748B]">Nessun documento collegato.</p>
+                <p className="text-xs ui-subtle">Nessun documento collegato.</p>
               ) : (
                 <div className="space-y-2">
                   {roomLinkedDocs.map((doc) => (
@@ -595,7 +595,7 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                       href={isSafeHref(doc.url) ? doc.url : undefined}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-2.5 py-2 text-sm text-[#1E4D6B] hover:underline"
+                      className="flex items-center gap-2.5 py-2 text-sm ui-accent-text hover:underline"
                     >
                       <FileText className="w-4 h-4 shrink-0" />
                       <span className="truncate">{doc.title}</span>
@@ -617,23 +617,23 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
       >
         <form onSubmit={handleSaveRoom} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">Nome stanza *</label>
+            <label className="block text-xs font-medium ui-muted mb-1">Nome stanza *</label>
             <input
               type="text"
               required
               value={roomForm.name}
               onChange={(e) => setRoomForm({ ...roomForm, name: e.target.value })}
               placeholder="es. Studio, Cantina, Lavanderia"
-              className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md focus:outline-none focus:border-[#1E4D6B]"
+              className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Tipologia</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Tipologia</label>
               <select
                 value={roomForm.type}
                 onChange={(e) => setRoomForm({ ...roomForm, type: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md bg-white focus:outline-none focus:border-[#1E4D6B]"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)] focus:outline-none focus:border-[var(--accent)]"
               >
                 <option>Zona giorno</option>
                 <option>Zona notte</option>
@@ -645,7 +645,7 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Superficie (m²)</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Superficie (m²)</label>
               <input
                 type="number"
                 min="0"
@@ -653,41 +653,41 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
                 value={roomForm.areaSqm}
                 onChange={(e) => setRoomForm({ ...roomForm, areaSqm: e.target.value })}
                 placeholder="18"
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md font-mono focus:outline-none focus:border-[#1E4D6B]"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md font-mono focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Piano</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Piano</label>
               <input
                 type="text"
                 value={roomForm.floor}
                 onChange={(e) => setRoomForm({ ...roomForm, floor: e.target.value })}
                 placeholder="Piano 2"
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md focus:outline-none focus:border-[#1E4D6B]"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">Note</label>
+            <label className="block text-xs font-medium ui-muted mb-1">Note</label>
             <textarea
               rows={3}
               value={roomForm.notes}
               onChange={(e) => setRoomForm({ ...roomForm, notes: e.target.value })}
               placeholder="Impianti presenti, finiture, note utili..."
-              className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md focus:outline-none focus:border-[#1E4D6B]"
+              className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={() => setRoomModalOpen(false)}
-              className="px-4 py-2 text-sm font-medium text-[#475569] hover:bg-slate-100 rounded-md"
+              className="px-4 py-2 text-sm font-medium ui-muted ui-row-hover rounded-md"
             >
               Annulla
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium text-white bg-[#1E4D6B] hover:bg-[#163B52] rounded-md"
+              className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-md"
             >
               Salva stanza
             </button>
@@ -706,47 +706,47 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
         <form onSubmit={handleCreateFloorPlan} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Nome planimetria *</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Nome planimetria *</label>
               <input
                 type="text"
                 required
                 value={planForm.name}
                 onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
                 placeholder="es. Mansarda o Box"
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md focus:outline-none focus:border-[#1E4D6B]"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Piano *</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Piano *</label>
               <input
                 type="text"
                 required
                 value={planForm.level}
                 onChange={(e) => setPlanForm({ ...planForm, level: e.target.value })}
                 placeholder="es. Piano S1"
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md focus:outline-none focus:border-[#1E4D6B]"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">File planimetria *</label>
+            <label className="block text-xs font-medium ui-muted mb-1">File planimetria *</label>
             <input
               type="file"
               required
               accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
               onChange={(e) => setPlanFile(e.target.files?.[0] || null)}
-              className="w-full text-sm text-[#475569] file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-[#ECF3F7] file:text-[#1E4D6B] hover:file:bg-[#dceaf2]"
+              className="w-full text-sm ui-muted file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-[var(--accent-soft)] file:text-[var(--accent-ink)] hover:file:opacity-90"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">Note</label>
+            <label className="block text-xs font-medium ui-muted mb-1">Note</label>
             <textarea
               rows={2}
               value={planForm.notes}
               onChange={(e) => setPlanForm({ ...planForm, notes: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md focus:outline-none focus:border-[#1E4D6B]"
+              className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
             />
           </div>
 
@@ -754,14 +754,14 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
             <button
               type="button"
               onClick={() => setPlanModalOpen(false)}
-              className="px-4 py-2 text-sm font-medium text-[#475569] hover:bg-slate-100 rounded-md"
+              className="px-4 py-2 text-sm font-medium ui-muted ui-row-hover rounded-md"
             >
               Annulla
             </button>
             <button
               type="submit"
               disabled={uploading}
-              className="px-4 py-2 text-sm font-medium text-white bg-[#1E4D6B] hover:bg-[#163B52] rounded-md disabled:opacity-60"
+              className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-md disabled:opacity-60"
             >
               {uploading ? 'Caricamento...' : 'Carica planimetria'}
             </button>

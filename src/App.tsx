@@ -6,9 +6,11 @@ import {
   Layers,
   Map as MapIcon,
   Menu,
+  Moon,
   Search,
   Server,
   ShieldCheck,
+  Sun,
   Users,
   X,
 } from 'lucide-react';
@@ -53,6 +55,13 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
+      return 'dark';
+    }
+    return 'light';
+  });
+
   const [section, setSection] = useState<NavSection>('overview');
   const [navPayload, setNavPayload] = useState<{ collectionId?: string; roomId?: string }>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -61,6 +70,19 @@ export default function App() {
   const [globalQuery, setGlobalQuery] = useState('');
 
   const [toast, setToast] = useState<{ msg: string; tone: 'ok' | 'err' } | null>(null);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      document.documentElement.classList.toggle('dark', next === 'dark');
+      try {
+        localStorage.setItem('home-deck-theme', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const showToast = useCallback((msg: string, tone: 'ok' | 'err' = 'ok') => {
     setToast({ msg, tone });
@@ -86,7 +108,6 @@ export default function App() {
     refresh();
   }, [refresh]);
 
-  // Keyboard shortcut Ctrl/Cmd + K for global search
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -162,10 +183,10 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-6">
+      <div className="min-h-screen ui-canvas flex items-center justify-center p-6">
         <div className="text-center space-y-2">
-          <p className="text-lg font-semibold text-[#0F172A] font-[var(--font-display)]">Dimora</p>
-          <p className="text-sm text-[#64748B]">Caricamento archivio domestico...</p>
+          <p className="text-2xl font-medium ui-ink font-[var(--font-display)]">Home Deck</p>
+          <p className="text-sm ui-subtle">Caricamento archivio domestico...</p>
         </div>
       </div>
     );
@@ -173,17 +194,17 @@ export default function App() {
 
   if (loadError || !db || !storage) {
     return (
-      <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-[#E2E6EC] rounded-lg p-6 text-center space-y-3">
-          <h1 className="text-lg font-semibold text-[#0F172A]">Impossibile avviare Dimora</h1>
-          <p className="text-sm text-[#64748B]">{loadError || 'Errore di comunicazione con il server locale.'}</p>
+      <div className="min-h-screen ui-canvas flex items-center justify-center p-6">
+        <div className="max-w-md w-full ui-surface border rounded-xl p-6 text-center space-y-3">
+          <h1 className="text-xl font-medium ui-ink">Impossibile avviare Home Deck</h1>
+          <p className="text-sm ui-subtle">{loadError || 'Errore di comunicazione con il server locale.'}</p>
           <button
             type="button"
             onClick={() => {
               setLoading(true);
               refresh();
             }}
-            className="px-4 py-2 text-sm font-medium text-white bg-[#1E4D6B] hover:bg-[#163B52] rounded-md"
+            className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-lg"
           >
             Riprova
           </button>
@@ -194,19 +215,19 @@ export default function App() {
 
   const sidebarContent = (
     <div className="flex flex-col h-full">
-      <div className="h-16 px-6 flex items-center justify-between border-b border-[#E2E6EC] shrink-0">
+      <div className="h-16 px-6 flex items-center justify-between border-b ui-border shrink-0">
         <button
           type="button"
           onClick={() => handleNavigate('overview')}
-          className="text-lg font-bold tracking-tight text-[#0F172A] font-[var(--font-display)] whitespace-nowrap"
+          className="text-xl font-semibold tracking-tight ui-ink font-[var(--font-display)] whitespace-nowrap"
         >
-          Dimora
+          Home Deck
         </button>
         <button
           type="button"
           aria-label="Chiudi menu"
           onClick={() => setMobileMenuOpen(false)}
-          className="lg:hidden p-1 text-[#64748B] hover:text-[#0F172A]"
+          className="lg:hidden p-1 ui-subtle hover:ui-ink"
         >
           <X className="w-5 h-5" />
         </button>
@@ -220,10 +241,10 @@ export default function App() {
               key={id}
               type="button"
               onClick={() => handleNavigate(id)}
-              className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 text-sm rounded-md transition-colors text-left whitespace-nowrap ${
+              className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 text-sm rounded-lg transition-colors text-left whitespace-nowrap ${
                 active
-                  ? 'bg-[#ECF3F7] text-[#1E4D6B] font-semibold'
-                  : 'text-[#475569] hover:text-[#0F172A] hover:bg-slate-100/80 font-medium'
+                  ? 'ui-accent-soft font-semibold'
+                  : 'ui-muted hover:ui-ink ui-row-hover font-medium'
               }`}
             >
               <span className="flex items-center gap-2.5 min-w-0">
@@ -231,7 +252,7 @@ export default function App() {
                 <span className="truncate">{label}</span>
               </span>
               {id === 'maintenance' && overdueCount > 0 && (
-                <span className="text-xs font-mono tabular-nums text-[#B91C1C] font-semibold shrink-0">
+                <span className="text-xs font-mono tabular-nums ui-danger font-semibold shrink-0">
                   {overdueCount}
                 </span>
               )}
@@ -240,11 +261,26 @@ export default function App() {
         })}
       </nav>
 
-      <div className="px-5 py-4 border-t border-[#E2E6EC] text-xs text-[#64748B] shrink-0">
-        <p className="font-medium text-[#334155] truncate">{db.settings.houseName}</p>
-        <p className="mt-0.5 tabular-nums truncate">
-          {db.rooms.length} stanze · {db.documents.length} documenti
-        </p>
+      <div className="px-4 py-4 border-t ui-border space-y-3 shrink-0">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
+          className="w-full px-3 py-2 text-xs font-medium ui-muted hover:ui-ink ui-surface-muted border ui-border rounded-lg flex items-center justify-between transition-colors whitespace-nowrap"
+        >
+          <span className="inline-flex items-center gap-2">
+            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            {theme === 'dark' ? 'Tema chiaro' : 'Tema scuro'}
+          </span>
+          <span className="ui-subtle">{theme === 'dark' ? 'Chiaro' : 'Scuro'}</span>
+        </button>
+
+        <div className="px-1 text-xs ui-subtle">
+          <p className="font-medium ui-ink truncate">{db.settings.houseName}</p>
+          <p className="mt-0.5 tabular-nums truncate">
+            {db.rooms.length} stanze · {db.documents.length} documenti
+          </p>
+        </div>
       </div>
     </div>
   );
@@ -252,21 +288,21 @@ export default function App() {
   const meta = SECTION_META[section];
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-[#0F172A] flex">
+    <div className="min-h-screen ui-canvas flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[252px] shrink-0 bg-white border-r border-[#E2E6EC] sticky top-0 h-screen">
+      <aside className="hidden lg:block w-[256px] shrink-0 ui-surface border-r ui-border sticky top-0 h-screen">
         {sidebarContent}
       </aside>
 
       {/* Mobile Drawer Sidebar */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden bg-slate-900/40 flex"
+          className="fixed inset-0 z-50 lg:hidden bg-[#151311]/50 backdrop-blur-[2px] flex"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setMobileMenuOpen(false);
           }}
         >
-          <aside className="w-[268px] max-w-[85vw] h-full bg-white border-r border-[#E2E6EC] shadow-xl">
+          <aside className="w-[272px] max-w-[85vw] h-full ui-surface border-r ui-border shadow-2xl">
             {sidebarContent}
           </aside>
         </div>
@@ -274,37 +310,46 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 bg-white border-b border-[#E2E6EC] sticky top-0 z-30 px-4 sm:px-8 flex items-center justify-between gap-6">
+        <header className="h-16 ui-surface border-b ui-border sticky top-0 z-30 px-4 sm:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               aria-label="Apri menu"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-1.5 text-[#475569] hover:text-[#0F172A] hover:bg-slate-100 rounded-md"
+              className="lg:hidden p-1.5 ui-muted hover:ui-ink ui-row-hover rounded-lg"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-[#0F172A] truncate">{meta.title}</p>
-            </div>
+            <p className="text-sm font-semibold ui-ink truncate">{meta.title}</p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            className="px-3 py-1.5 text-xs text-[#64748B] bg-[#F6F7F9] hover:bg-slate-200/70 border border-[#E2E6EC] rounded-md inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Search className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Cerca in casa...</span>
-            <span className="hidden md:inline font-mono text-[10px] text-[#64748B]">Ctrl+K</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="px-3 py-1.5 text-xs ui-muted ui-surface-muted border ui-border hover:ui-ink rounded-lg inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Cerca in casa...</span>
+              <span className="hidden md:inline font-mono text-[10px] ui-subtle">Ctrl+K</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Attiva tema chiaro' : 'Attiva tema scuro'}
+              title={theme === 'dark' ? 'Attiva tema chiaro' : 'Attiva tema scuro'}
+              className="p-2 ui-muted hover:ui-ink ui-surface-muted border ui-border rounded-lg transition-colors shrink-0"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-8 py-6 sm:py-8">
           {section !== 'overview' && (
             <div className="mb-6">
-              <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A]">{meta.title}</h1>
-              <p className="mt-1 text-sm text-[#64748B]">{meta.subtitle}</p>
+              <h1 className="text-2xl sm:text-3xl font-medium ui-ink">{meta.title}</h1>
+              <p className="mt-1 text-sm ui-subtle">{meta.subtitle}</p>
             </div>
           )}
 
@@ -347,6 +392,8 @@ export default function App() {
             <SettingsDockerView
               db={db}
               storage={storage}
+              theme={theme}
+              onToggleTheme={toggleTheme}
               onRefresh={refresh}
               onToast={showToast}
             />
@@ -364,39 +411,39 @@ export default function App() {
       >
         <div className="space-y-4">
           <div className="relative">
-            <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 ui-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               autoFocus
               value={globalQuery}
               onChange={(e) => setGlobalQuery(e.target.value)}
               placeholder="es. Caldaia, PLA, Miles Davis, Viessmann..."
-              className="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E6EC] rounded-md focus:outline-none focus:border-[#1E4D6B]"
+              className="w-full pl-9 pr-3 py-2.5 text-sm border ui-border rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
             />
           </div>
 
           {!globalQuery.trim() ? (
-            <p className="text-xs text-[#64748B] py-4 text-center">
+            <p className="text-xs ui-subtle py-4 text-center">
               Digita almeno una parola chiave per cercare in tutto il registro domestico.
             </p>
           ) : searchResults.length === 0 ? (
-            <p className="text-xs text-[#64748B] py-4 text-center">
+            <p className="text-xs ui-subtle py-4 text-center">
               Nessun risultato per “{globalQuery}”.
             </p>
           ) : (
-            <div className="divide-y divide-[#E2E6EC] max-h-80 overflow-y-auto border border-[#E2E6EC] rounded-md">
+            <div className="divide-y ui-divider max-h-80 overflow-y-auto border ui-border rounded-lg">
               {searchResults.map((hit) => (
                 <button
                   key={`${hit.group}-${hit.id}`}
                   type="button"
                   onClick={() => handleNavigate(hit.target, hit.payload)}
-                  className="w-full px-4 py-2.5 text-left hover:bg-slate-50 flex items-center justify-between gap-3"
+                  className="w-full px-4 py-2.5 text-left ui-row-hover flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#0F172A] truncate">{hit.title}</p>
-                    <p className="text-xs text-[#64748B] truncate">{hit.subtitle}</p>
+                    <p className="text-sm font-medium ui-ink truncate">{hit.title}</p>
+                    <p className="text-xs ui-subtle truncate">{hit.subtitle}</p>
                   </div>
-                  <span className="text-xs text-[#1E4D6B] shrink-0">{hit.group}</span>
+                  <span className="text-xs ui-accent-text shrink-0">{hit.group}</span>
                 </button>
               ))}
             </div>
@@ -408,10 +455,10 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-md text-sm font-medium shadow-lg border ${
+          className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg text-sm font-medium shadow-lg border ${
             toast.tone === 'err'
-              ? 'bg-[#B91C1C] text-white border-[#991B1B]'
-              : 'bg-[#0F172A] text-white border-slate-800'
+              ? 'bg-[#9E2A2B] text-white border-[#7F1D1D]'
+              : 'bg-[#1F1B16] dark:bg-[#F3EFE9] text-[#FAF6F0] dark:text-[#1F1B16] border-[#352F29] dark:border-[#DDD6CA]'
           }`}
         >
           {toast.msg}

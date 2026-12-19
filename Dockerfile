@@ -17,17 +17,17 @@ ENV PORT=3000
 ENV DATA_DIR=/data
 
 # Create non-root app user and persistent data directory
-RUN addgroup -g 1000 dimora && adduser -u 1000 -G dimora -D -H dimora \
+RUN addgroup -g 1000 homedeck && adduser -u 1000 -G homedeck -D -H homedeck \
   && mkdir -p /data/uploads \
-  && chown -R dimora:dimora /data /app
+  && chown -R homedeck:homedeck /data /app
 
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-COPY --from=builder --chown=dimora:dimora /app/dist ./dist
-COPY --from=builder --chown=dimora:dimora /app/dist-server ./dist-server
+COPY --from=builder --chown=homedeck:homedeck /app/dist ./dist
+COPY --from=builder --chown=homedeck:homedeck /app/dist-server ./dist-server
 
-USER dimora
+USER homedeck
 EXPOSE 3000
 VOLUME ["/data"]
 

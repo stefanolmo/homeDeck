@@ -3,11 +3,11 @@
 # Accesso: http://localhost:3000
 
 services:
-  dimora:
+  home-deck:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: dimora
+    container_name: home-deck
     restart: unless-stopped
     ports:
       - "3000:3000"

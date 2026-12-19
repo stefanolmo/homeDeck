@@ -192,12 +192,12 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start">
+        <div className="flex items-center gap-1 p-1 ui-surface-muted rounded-lg self-start">
           <button
             type="button"
             onClick={() => setTab('list')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              tab === 'list' ? 'bg-white text-[#0F172A] shadow-sm' : 'text-[#475569]'
+              tab === 'list' ? 'bg-[var(--surface)] ui-ink shadow-sm' : 'ui-muted'
             }`}
           >
             <List className="w-3.5 h-3.5" />
@@ -207,7 +207,7 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
             type="button"
             onClick={() => setTab('calendar')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              tab === 'calendar' ? 'bg-white text-[#0F172A] shadow-sm' : 'text-[#475569]'
+              tab === 'calendar' ? 'bg-[var(--surface)] ui-ink shadow-sm' : 'ui-muted'
             }`}
           >
             <CalendarDays className="w-3.5 h-3.5" />
@@ -217,7 +217,7 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
             type="button"
             onClick={() => setTab('history')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              tab === 'history' ? 'bg-white text-[#0F172A] shadow-sm' : 'text-[#475569]'
+              tab === 'history' ? 'bg-[var(--surface)] ui-ink shadow-sm' : 'ui-muted'
             }`}
           >
             <History className="w-3.5 h-3.5" />
@@ -228,7 +228,7 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
         <button
           type="button"
           onClick={openNewTask}
-          className="px-4 py-2 text-sm font-medium text-white bg-[#1E4D6B] hover:bg-[#163B52] rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 self-start sm:self-auto"
+          className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
           Nuova scadenza
@@ -252,8 +252,8 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                 onClick={() => setStatusFilter(k)}
                 className={`px-3 py-1.5 rounded-md font-medium border transition-colors whitespace-nowrap ${
                   statusFilter === k
-                    ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                    : 'bg-white text-[#475569] border-[#E2E6EC] hover:text-[#0F172A]'
+                    ? 'ui-accent-btn border-transparent'
+                    : 'bg-[var(--surface)] ui-muted ui-border hover:text-[var(--ink)]'
                 }`}
               >
                 {label}
@@ -270,21 +270,21 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
               onAction={openNewTask}
             />
           ) : (
-            <div className="bg-white border border-[#E2E6EC] rounded-lg overflow-hidden divide-y divide-[#E2E6EC]">
+            <div className="ui-surface border rounded-xl overflow-hidden divide-y ui-divider">
               {filtered.map(({ task, info }) => (
-                <div key={task.id} className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors">
+                <div key={task.id} className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:ui-surface-muted transition-colors">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <h3 className="text-sm font-semibold text-[#0F172A]">{task.title}</h3>
+                      <h3 className="text-sm font-semibold ui-ink">{task.title}</h3>
                       <span
                         className={`text-xs font-medium tabular-nums ${
                           info.status === 'scaduta'
-                            ? 'text-[#B91C1C]'
+                            ? 'ui-danger'
                             : info.status === 'scadenza'
-                              ? 'text-[#B45309]'
+                              ? 'ui-warn'
                               : info.status === 'completata'
-                                ? 'text-[#15803D]'
-                                : 'text-[#64748B]'
+                                ? 'ui-ok'
+                                : 'ui-subtle'
                         }`}
                       >
                         {info.label}
@@ -296,9 +296,9 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                       </span>
                     </div>
                     {task.description && (
-                      <p className="mt-1 text-xs text-[#475569]">{task.description}</p>
+                      <p className="mt-1 text-xs ui-muted">{task.description}</p>
                     )}
-                    <p className="mt-1.5 text-xs text-[#64748B] flex flex-wrap items-center gap-1.5 tabular-nums">
+                    <p className="mt-1.5 text-xs ui-subtle flex flex-wrap items-center gap-1.5 tabular-nums">
                       <span>Cadenza: {FREQUENCY_LABELS[task.frequency]}</span>
                       <span aria-hidden="true">·</span>
                       <span>Prossima: {formatDateIT(task.nextDueDate)}</span>
@@ -333,7 +333,7 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                     <button
                       type="button"
                       onClick={() => openCompleteModal(task)}
-                      className="px-3 py-1.5 text-xs font-medium text-[#1E4D6B] border border-[#E2E6EC] hover:bg-[#ECF3F7] rounded-md inline-flex items-center gap-1.5 whitespace-nowrap"
+                      className="px-3 py-1.5 text-xs font-medium ui-accent-text border ui-border hover:ui-accent-soft rounded-md inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       Segna eseguita
@@ -342,7 +342,7 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                       type="button"
                       onClick={() => openEditTask(task)}
                       aria-label={`Modifica ${task.title}`}
-                      className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 rounded-md"
+                      className="p-1.5 ui-subtle hover:text-[var(--ink)] ui-row-hover rounded-md"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -350,7 +350,7 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                       type="button"
                       onClick={() => handleDeleteTask(task)}
                       aria-label={`Elimina ${task.title}`}
-                      className="p-1.5 text-[#64748B] hover:text-[#B91C1C] hover:bg-red-50 rounded-md"
+                      className="p-1.5 ui-subtle hover:text-[var(--status-danger)] hover:bg-red-500/15 rounded-md"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -363,9 +363,9 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
       )}
 
       {tab === 'calendar' && (
-        <div className="bg-white border border-[#E2E6EC] rounded-lg overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-4 border-b border-[#E2E6EC]">
-            <h2 className="text-base font-semibold text-[#0F172A] capitalize">{monthLabel}</h2>
+        <div className="ui-surface border rounded-xl overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-4 border-b ui-border">
+            <h2 className="text-base font-semibold ui-ink capitalize">{monthLabel}</h2>
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -375,7 +375,7 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                     prev.month === 0 ? { year: prev.year - 1, month: 11 } : { ...prev, month: prev.month - 1 },
                   )
                 }
-                className="p-1.5 text-[#475569] hover:bg-slate-100 rounded-md"
+                className="p-1.5 ui-muted ui-row-hover rounded-md"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -385,7 +385,7 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                   const d = new Date();
                   setCalMonth({ year: d.getFullYear(), month: d.getMonth() });
                 }}
-                className="px-2.5 py-1 text-xs font-medium text-[#475569] hover:bg-slate-100 rounded-md"
+                className="px-2.5 py-1 text-xs font-medium ui-muted ui-row-hover rounded-md"
               >
                 Oggi
               </button>
@@ -397,30 +397,30 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                     prev.month === 11 ? { year: prev.year + 1, month: 0 } : { ...prev, month: prev.month + 1 },
                   )
                 }
-                className="p-1.5 text-[#475569] hover:bg-slate-100 rounded-md"
+                className="p-1.5 ui-muted ui-row-hover rounded-md"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-7 border-b border-[#E2E6EC] bg-slate-50/70">
+          <div className="grid grid-cols-7 border-b ui-border ui-surface-muted">
             {['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map((d) => (
-              <div key={d} className="py-2 text-center text-xs font-medium text-[#64748B]">{d}</div>
+              <div key={d} className="py-2 text-center text-xs font-medium ui-subtle">{d}</div>
             ))}
           </div>
 
-          <div className="grid grid-cols-7 divide-x divide-y divide-[#E2E6EC]">
+          <div className="grid grid-cols-7 divide-x divide-y ui-divider">
             {calCells.map((day, idx) => {
               if (day === null) {
-                return <div key={`empty-${idx}`} className="min-h-[92px] bg-[#F8FAFC]" />;
+                return <div key={`empty-${idx}`} className="min-h-[92px] ui-surface-muted" />;
               }
               const dateKey = `${calMonth.year}-${String(calMonth.month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
               const isToday = dateKey === todayISO();
               const dayTasks = tasksByDate.get(dateKey) || [];
               return (
-                <div key={dateKey} className={`min-h-[92px] p-2 ${isToday ? 'bg-[#ECF3F7]/50' : 'bg-white'}`}>
-                  <span className={`text-xs font-mono tabular-nums ${isToday ? 'font-bold text-[#1E4D6B]' : 'text-[#64748B]'}`}>
+                <div key={dateKey} className={`min-h-[92px] p-2 ${isToday ? 'bg-[var(--accent-soft)]/60' : 'bg-[var(--surface)]'}`}>
+                  <span className={`text-xs font-mono tabular-nums ${isToday ? 'font-bold ui-accent-text' : 'ui-subtle'}`}>
                     {day}
                   </span>
                   <div className="mt-1 space-y-1">
@@ -433,10 +433,10 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                           onClick={() => openCompleteModal(t)}
                           className={`w-full text-left px-1.5 py-1 rounded text-[11px] font-medium truncate transition-colors ${
                             info.status === 'scaduta'
-                              ? 'bg-red-50 text-[#B91C1C]'
+                              ? 'bg-red-500/15 ui-danger'
                               : info.status === 'scadenza'
-                                ? 'bg-amber-50 text-[#B45309]'
-                                : 'bg-slate-100 text-[#0F172A]'
+                                ? 'bg-amber-500/15 ui-warn'
+                                : 'ui-surface-muted ui-ink'
                           }`}
                         >
                           {t.title}
@@ -452,35 +452,35 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
       )}
 
       {tab === 'history' && (
-        <div className="bg-white border border-[#E2E6EC] rounded-lg overflow-hidden">
+        <div className="ui-surface border rounded-xl overflow-hidden">
           {db.maintenanceLogs.length === 0 ? (
-            <div className="p-10 text-center text-sm text-[#64748B]">
+            <div className="p-10 text-center text-sm ui-subtle">
               Nessun intervento completato registrato.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E2E6EC] bg-slate-50/70">
-                    <th className="py-3 px-4 text-xs font-semibold text-[#475569] whitespace-nowrap">Data</th>
-                    <th className="py-3 px-4 text-xs font-semibold text-[#475569]">Intervento</th>
-                    <th className="py-3 px-4 text-xs font-semibold text-[#475569] whitespace-nowrap">Eseguito da</th>
-                    <th className="py-3 px-4 text-xs font-semibold text-[#475569] text-right whitespace-nowrap">Costo</th>
-                    <th className="py-3 px-4 text-xs font-semibold text-[#475569]">Note</th>
+                  <tr className="border-b ui-border ui-surface-muted">
+                    <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Data</th>
+                    <th className="py-3 px-4 text-xs font-semibold ui-muted">Intervento</th>
+                    <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Eseguito da</th>
+                    <th className="py-3 px-4 text-xs font-semibold ui-muted text-right whitespace-nowrap">Costo</th>
+                    <th className="py-3 px-4 text-xs font-semibold ui-muted">Note</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E6EC]">
+                <tbody className="divide-y ui-divider">
                   {db.maintenanceLogs.map((log) => (
                     <tr key={log.id}>
-                      <td className="py-3 px-4 text-sm text-[#475569] whitespace-nowrap tabular-nums">
+                      <td className="py-3 px-4 text-sm ui-muted whitespace-nowrap tabular-nums">
                         {formatDateIT(log.completedDate)}
                       </td>
-                      <td className="py-3 px-4 text-sm font-medium text-[#0F172A]">{log.taskTitle}</td>
-                      <td className="py-3 px-4 text-sm text-[#475569] whitespace-nowrap">{log.maintainerName || '—'}</td>
-                      <td className="py-3 px-4 text-sm font-mono tabular-nums text-right text-[#0F172A]">
+                      <td className="py-3 px-4 text-sm font-medium ui-ink">{log.taskTitle}</td>
+                      <td className="py-3 px-4 text-sm ui-muted whitespace-nowrap">{log.maintainerName || '—'}</td>
+                      <td className="py-3 px-4 text-sm font-mono tabular-nums text-right ui-ink">
                         {formatCurrency(log.costEur, db.settings.currency)}
                       </td>
-                      <td className="py-3 px-4 text-xs text-[#64748B] max-w-xs">{log.notes || '—'}</td>
+                      <td className="py-3 px-4 text-xs ui-subtle max-w-xs">{log.notes || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -499,76 +499,76 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
       >
         <form onSubmit={handleSaveTask} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">Titolo attività *</label>
+            <label className="block text-xs font-medium ui-muted mb-1">Titolo attività *</label>
             <input
               type="text"
               required
               value={taskForm.title}
               onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })}
               placeholder="es. Controllo pressione caldaia"
-              className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md"
+              className="w-full px-3 py-2 text-sm border ui-border rounded-md"
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Frequenza</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Frequenza</label>
               <select
                 value={taskForm.frequency}
                 onChange={(e) => setTaskForm({ ...taskForm, frequency: e.target.value as MaintenanceFrequency })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md bg-white"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)]"
               >
                 {Object.entries(FREQUENCY_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Prossima scadenza *</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Prossima scadenza *</label>
               <input
                 type="date"
                 required
                 value={taskForm.nextDueDate}
                 onChange={(e) => setTaskForm({ ...taskForm, nextDueDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Costo stimato (€)</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Costo stimato (€)</label>
               <input
                 type="number"
                 min="0"
                 step="0.01"
                 value={taskForm.estimatedCostEur}
                 onChange={(e) => setTaskForm({ ...taskForm, estimatedCostEur: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md font-mono"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md font-mono"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Impianto / Apparato</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Impianto / Apparato</label>
               <select
                 value={taskForm.assetId}
                 onChange={(e) => setTaskForm({ ...taskForm, assetId: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md bg-white"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)]"
               >
                 <option value="">Nessuno</option>
                 {db.assets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Stanza</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Stanza</label>
               <select
                 value={taskForm.roomId}
                 onChange={(e) => setTaskForm({ ...taskForm, roomId: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md bg-white"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)]"
               >
                 <option value="">Generale</option>
                 {db.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Manutentore</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Manutentore</label>
               <select
                 value={taskForm.maintainerId}
                 onChange={(e) => setTaskForm({ ...taskForm, maintainerId: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md bg-white"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)]"
               >
                 <option value="">Fai da te</option>
                 {db.maintainers.map((m) => <option key={m.id} value={m.id}>{m.companyName}</option>)}
@@ -576,19 +576,19 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">Descrizione e istruzioni</label>
+            <label className="block text-xs font-medium ui-muted mb-1">Descrizione e istruzioni</label>
             <textarea
               rows={2}
               value={taskForm.description}
               onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md"
+              className="w-full px-3 py-2 text-sm border ui-border rounded-md"
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setTaskModalOpen(false)} className="px-4 py-2 text-sm font-medium text-[#475569] hover:bg-slate-100 rounded-md">
+            <button type="button" onClick={() => setTaskModalOpen(false)} className="px-4 py-2 text-sm font-medium ui-muted ui-row-hover rounded-md">
               Annulla
             </button>
-            <button type="submit" className="px-4 py-2 text-sm font-medium text-white bg-[#1E4D6B] hover:bg-[#163B52] rounded-md">
+            <button type="submit" className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-md">
               Salva scadenza
             </button>
           </div>
@@ -610,51 +610,51 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
         <form onSubmit={handleCompleteSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Data esecuzione *</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Data esecuzione *</label>
               <input
                 type="date"
                 required
                 value={completeForm.completedDate}
                 onChange={(e) => setCompleteForm({ ...completeForm, completedDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#475569] mb-1">Costo effettivo (€)</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Costo effettivo (€)</label>
               <input
                 type="number"
                 min="0"
                 step="0.01"
                 value={completeForm.costEur}
                 onChange={(e) => setCompleteForm({ ...completeForm, costEur: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md font-mono"
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md font-mono"
               />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">Eseguito da</label>
+            <label className="block text-xs font-medium ui-muted mb-1">Eseguito da</label>
             <input
               type="text"
               value={completeForm.maintainerName}
               onChange={(e) => setCompleteForm({ ...completeForm, maintainerName: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md"
+              className="w-full px-3 py-2 text-sm border ui-border rounded-md"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#475569] mb-1">Esito e note tecniche</label>
+            <label className="block text-xs font-medium ui-muted mb-1">Esito e note tecniche</label>
             <textarea
               rows={3}
               value={completeForm.notes}
               onChange={(e) => setCompleteForm({ ...completeForm, notes: e.target.value })}
               placeholder="Ricambi sostituiti, parametri letti, numero rapporto..."
-              className="w-full px-3 py-2 text-sm border border-[#E2E6EC] rounded-md"
+              className="w-full px-3 py-2 text-sm border ui-border rounded-md"
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setCompleteModalTask(null)} className="px-4 py-2 text-sm font-medium text-[#475569] hover:bg-slate-100 rounded-md">
+            <button type="button" onClick={() => setCompleteModalTask(null)} className="px-4 py-2 text-sm font-medium ui-muted ui-row-hover rounded-md">
               Annulla
             </button>
-            <button type="submit" className="px-4 py-2 text-sm font-medium text-white bg-[#1E4D6B] hover:bg-[#163B52] rounded-md">
+            <button type="submit" className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-md">
               Conferma esecuzione
             </button>
           </div>
