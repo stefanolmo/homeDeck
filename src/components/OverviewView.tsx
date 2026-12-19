@@ -1,6 +1,6 @@
 import { ArrowRight, CheckCircle2, FileText, MapPin } from 'lucide-react';
 import type { DimoraDatabase } from '../types';
-import { formatCurrency, formatDateIT, getTaskInfo, getWarrantyInfo } from '../lib/format';
+import { formatDateIT, getTaskInfo, getWarrantyInfo, isSafeHref } from '../lib/format';
 import { CollectionIcon } from './ui/CollectionIcon';
 
 export type NavSection =
@@ -11,11 +11,21 @@ export type NavSection =
   | 'maintenance'
   | 'maintainers'
   | 'documents'
-  | 'settings';
+  | 'settings'
+  | 'docker';
 
 interface OverviewViewProps {
   db: DimoraDatabase;
-  onNavigate: (section: NavSection, payload?: { collectionId?: string; roomId?: string }) => void;
+  onNavigate: (
+    section: NavSection,
+    payload?: {
+      collectionId?: string;
+      roomId?: string;
+      roomFilterId?: string;
+      tab?: 'plan' | 'containers';
+      containerId?: string;
+    },
+  ) => void;
   onCompleteTask: (taskId: string) => void;
 }
 
@@ -42,11 +52,12 @@ export function OverviewView({ db, onNavigate, onCompleteTask }: OverviewViewPro
     .sort((a, b) => a.info.daysLeft - b.info.daysLeft);
 
   const roomMap = new Map(db.rooms.map((r) => [r.id, r.name]));
-  const totalCatalogValue =
-    db.items.reduce((acc, i) => acc + (i.valueEur || 0) * i.quantity, 0) +
-    db.assets.reduce((acc, a) => acc + (a.purchasePriceEur || 0), 0);
 
   const recentDocs = db.documents.slice(0, 4);
+  const heroSrc =
+    db.settings.heroImageUrl && isSafeHref(db.settings.heroImageUrl)
+      ? db.settings.heroImageUrl
+      : '/src/assets/images/home_overview_hero_1797682976038.jpg';
 
   return (
     <div className="space-y-8">
@@ -55,7 +66,14 @@ export function OverviewView({ db, onNavigate, onCompleteTask }: OverviewViewPro
         <div className="lg:col-span-5 p-7 lg:p-9 flex flex-col justify-between gap-7">
           <div>
             <p className="text-xs font-medium ui-subtle">
-              {db.settings.address || 'Registro domestico personale'}
+              {[
+                db.settings.address || 'Registro domestico personale',
+                db.settings.ownerName
+                  ? `${db.settings.ownerName.includes(',') ? 'Intestatari' : 'Intestatario'}: ${db.settings.ownerName}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </p>
             <h1 className="mt-2.5 text-3xl lg:text-[2.15rem] font-medium ui-ink leading-[1.15]">
               {db.settings.houseName}
@@ -84,16 +102,16 @@ export function OverviewView({ db, onNavigate, onCompleteTask }: OverviewViewPro
           </div>
         </div>
 
-        <div className="lg:col-span-7 relative min-h-[240px] lg:min-h-[300px] ui-surface-muted">
+        <div className="lg:col-span-7 relative min-h-[240px] lg:min-h-[320px] xl:min-h-[360px] 2xl:min-h-[420px] ui-surface-muted">
           <img
-            src="/src/assets/images/home_overview_hero_1797682976038.jpg"
-            alt="Interno contemporaneo della casa"
+            src={heroSrc}
+            alt={`Copertina di ${db.settings.houseName}`}
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover lg:h-full"
           />
           <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#1A1612]/75 via-[#1A1612]/25 to-transparent flex items-end px-6 pb-4">
             <p className="text-xs font-medium text-[#FAF6F0] tabular-nums">
-              {db.rooms.length} stanze · {totalSqm} m² censiti · Valore stimato {formatCurrency(totalCatalogValue, db.settings.currency)}
+              {db.rooms.length} stanze · {totalSqm} m² censiti
             </p>
           </div>
         </div>
@@ -253,7 +271,7 @@ export function OverviewView({ db, onNavigate, onCompleteTask }: OverviewViewPro
         <div className="lg:col-span-7 ui-surface border rounded-xl overflow-hidden">
           <div className="flex items-center justify-between gap-4 px-6 py-4 border-b ui-border">
             <div>
-              <h2 className="text-lg font-medium ui-ink">Inventari personalizzati</h2>
+              <h2 className="text-lg font-medium ui-ink">Inventari</h2>
               <p className="text-xs ui-subtle mt-0.5">Collezioni su misura con campi definiti dall’utente</p>
             </div>
             <button

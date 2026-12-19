@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   ExternalLink,
   FileText,
+  ImagePlus,
   Pencil,
   Plus,
   Search,
@@ -25,6 +26,8 @@ import { COLLECTION_ICONS, CollectionIcon } from './ui/CollectionIcon';
 interface InventoriesViewProps {
   db: DimoraDatabase;
   initialCollectionId?: string;
+  initialRoomFilter?: string;
+  onOpenContainer?: (containerId: string) => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone?: 'ok' | 'err') => void;
 }
@@ -48,16 +51,26 @@ function sanitizeFieldKey(raw: string): string {
   return cleaned || `campo_${Date.now().toString(36)}`;
 }
 
-export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }: InventoriesViewProps) {
+export function InventoriesView({
+  db,
+  initialCollectionId,
+  initialRoomFilter,
+  onOpenContainer,
+  onRefresh,
+  onToast,
+}: InventoriesViewProps) {
   const [selectedColId, setSelectedColId] = useState<string>(
     initialCollectionId || db.collections[0]?.id || '',
   );
   const [search, setSearch] = useState('');
-  const [roomFilter, setRoomFilter] = useState('');
+  const [roomFilter, setRoomFilter] = useState(initialRoomFilter || '');
 
   // Collection builder modal
   const [colModalOpen, setColModalOpen] = useState(false);
   const [editingCol, setEditingCol] = useState<CustomCollection | null>(null);
+  const [coverFilePending, setCoverFilePending] = useState<File | null>(null);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const coverInputRef = useRef<HTMLInputElement>(null);
   const [colForm, setColForm] = useState<{
     name: string;
     description: string;
@@ -76,6 +89,8 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
   const [itemForm, setItemForm] = useState<{
     name: string;
     roomId: string;
+    storageContainerId: string;
+    storagePosition: string;
     quantity: string;
     valueEur: string;
     purchaseDate: string;
@@ -85,6 +100,8 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
   }>({
     name: '',
     roomId: '',
+    storageContainerId: '',
+    storagePosition: '',
     quantity: '1',
     valueEur: '',
     purchaseDate: '',
@@ -99,8 +116,16 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
     }
   }, [initialCollectionId, db.collections]);
 
+  useEffect(() => {
+    if (initialRoomFilter !== undefined) {
+      setRoomFilter(initialRoomFilter);
+    }
+  }, [initialRoomFilter]);
+
   const currentCol = db.collections.find((c) => c.id === selectedColId) || db.collections[0];
   const roomMap = useMemo(() => new Map(db.rooms.map((r) => [r.id, r.name])), [db.rooms]);
+  const containers = useMemo(() => db.storageContainers || [], [db.storageContainers]);
+  const containerMap = useMemo(() => new Map(containers.map((c) => [c.id, c])), [containers]);
   const docMap = useMemo(() => new Map(db.documents.map((d) => [d.id, d])), [db.documents]);
 
   const visibleFields = useMemo(
@@ -119,12 +144,13 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
         if (item.name.toLowerCase().includes(q)) return true;
         if (item.notes?.toLowerCase().includes(q)) return true;
         if (item.roomId && roomMap.get(item.roomId)?.toLowerCase().includes(q)) return true;
+        if (item.storageContainerId && containerMap.get(item.storageContainerId)?.name.toLowerCase().includes(q)) return true;
+        if (item.storagePosition?.toLowerCase().includes(q)) return true;
         return Object.values(item.fields).some((v) => String(v).toLowerCase().includes(q));
       });
-  }, [db.items, currentCol, roomFilter, search, roomMap]);
+  }, [db.items, currentCol, roomFilter, search, roomMap, containerMap]);
 
   const totalQty = filteredItems.reduce((acc, i) => acc + i.quantity, 0);
-  const totalVal = filteredItems.reduce((acc, i) => acc + (i.valueEur || 0) * i.quantity, 0);
 
   // Collection Builder handlers
   const openNewCollectionModal = () => {
@@ -224,18 +250,56 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
         coverImageUrl: editingCol?.coverImageUrl,
         fields,
       };
+      let targetId = editingCol?.id;
       if (editingCol) {
         await api.updateCollection(editingCol.id, payload);
         onToast('Struttura inventario aggiornata');
       } else {
         const created = await api.createCollection(payload);
+        targetId = created.id;
         setSelectedColId(created.id);
         onToast(`Inventario "${created.name}" creato`);
       }
+      if (coverFilePending && targetId) {
+        const fd = new FormData();
+        fd.append('image', coverFilePending);
+        await api.uploadCollectionCover(targetId, fd);
+      }
+      setCoverFilePending(null);
       await onRefresh();
       setColModalOpen(false);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Errore salvataggio inventario', 'err');
+    }
+  };
+
+  const handleUploadCoverDirect = async (colId: string, file?: File) => {
+    if (!file) return;
+    setUploadingCover(true);
+    try {
+      const fd = new FormData();
+      fd.append('image', file);
+      await api.uploadCollectionCover(colId, fd);
+      await onRefresh();
+      onToast('Immagine inventario aggiornata');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Errore caricamento immagine', 'err');
+    } finally {
+      setUploadingCover(false);
+    }
+  };
+
+  const handleRemoveCoverDirect = async (colId: string) => {
+    setUploadingCover(true);
+    try {
+      await api.deleteCollectionCover(colId);
+      await onRefresh();
+      setEditingCol((prev) => (prev && prev.id === colId ? { ...prev, coverImageUrl: undefined } : prev));
+      onToast('Immagine inventario rimossa');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Errore rimozione immagine', 'err');
+    } finally {
+      setUploadingCover(false);
     }
   };
 
@@ -263,6 +327,8 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
     setItemForm({
       name: '',
       roomId: '',
+      storageContainerId: '',
+      storagePosition: '',
       quantity: '1',
       valueEur: '',
       purchaseDate: '',
@@ -278,6 +344,8 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
     setItemForm({
       name: item.name,
       roomId: item.roomId || '',
+      storageContainerId: item.storageContainerId || '',
+      storagePosition: item.storagePosition || '',
       quantity: String(item.quantity),
       valueEur: item.valueEur !== undefined ? String(item.valueEur) : '',
       purchaseDate: item.purchaseDate || '',
@@ -309,6 +377,8 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
         collectionId: currentCol.id,
         name: itemForm.name.trim(),
         roomId: itemForm.roomId || undefined,
+        storageContainerId: itemForm.storageContainerId || undefined,
+        storagePosition: itemForm.storagePosition.trim() || undefined,
         quantity: Math.max(0, Number(itemForm.quantity || 1)),
         valueEur: itemForm.valueEur !== '' ? Number(itemForm.valueEur) : undefined,
         purchaseDate: itemForm.purchaseDate || undefined,
@@ -416,11 +486,31 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
                     {currentCol.description || 'Inventario personalizzato.'}
                   </p>
                   <p className="mt-2 text-xs ui-subtle tabular-nums">
-                    {filteredItems.length} voci · {totalQty} unità totali · Valore stimato {formatCurrency(totalVal, db.settings.currency)} · {currentCol.fields.length} campi personalizzati
+                    {filteredItems.length} voci · {totalQty} unità totali · {currentCol.fields.length} campi personalizzati
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={coverInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    className="hidden"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0];
+                      if (picked) handleUploadCoverDirect(currentCol.id, picked);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingCover}
+                    onClick={() => coverInputRef.current?.click()}
+                    className="px-3 py-2 text-xs font-medium ui-muted border ui-border ui-row-hover rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    {uploadingCover ? 'Caricamento...' : currentCol.coverImageUrl ? 'Cambia immagine' : 'Carica immagine'}
+                  </button>
                   <button
                     type="button"
                     onClick={() => openEditCollectionModal(currentCol)}
@@ -450,13 +540,21 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
             </div>
 
             {currentCol.coverImageUrl && (
-              <div className="lg:col-span-4 min-h-[140px] ui-surface-muted border-t lg:border-t-0 lg:border-l ui-border">
+              <div className="lg:col-span-4 relative min-h-[150px] ui-surface-muted border-t lg:border-t-0 lg:border-l ui-border group">
                 <img
                   src={isSafeHref(currentCol.coverImageUrl) ? currentCol.coverImageUrl : undefined}
                   alt={currentCol.name}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
+                <button
+                  type="button"
+                  onClick={() => handleRemoveCoverDirect(currentCol.id)}
+                  aria-label="Rimuovi immagine di copertina"
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity absolute top-2.5 right-2.5 p-1.5 rounded-md bg-[#151311]/70 text-white hover:bg-[#151311]/90"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
           </div>
@@ -510,7 +608,7 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
                           {f.label}{f.unit ? ` (${f.unit})` : ''}
                         </th>
                       ))}
-                      <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Stanza</th>
+                      <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Posizione</th>
                       <th className="py-3 px-4 text-xs font-semibold ui-muted text-right whitespace-nowrap">Q.tà</th>
                       <th className="py-3 px-4 text-xs font-semibold ui-muted text-right whitespace-nowrap">Azioni</th>
                     </tr>
@@ -580,8 +678,34 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
                           );
                         })}
 
-                        <td className="py-3 px-4 text-sm ui-subtle whitespace-nowrap">
-                          {item.roomId ? roomMap.get(item.roomId) || '—' : '—'}
+                        <td className="py-3 px-4 text-xs ui-subtle whitespace-nowrap">
+                          {(() => {
+                            const rName = item.roomId ? roomMap.get(item.roomId) : undefined;
+                            const cnt = item.storageContainerId ? containerMap.get(item.storageContainerId) : undefined;
+                            if (!rName && !cnt && !item.storagePosition) return '—';
+                            return (
+                              <div className="space-y-0.5">
+                                {rName && <p className="text-sm ui-muted">{rName}</p>}
+                                {(cnt || item.storagePosition) && (
+                                  <p className="text-xs ui-subtle flex items-center gap-1">
+                                    {cnt && onOpenContainer ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenContainer(cnt.id)}
+                                        className="ui-accent-text hover:underline font-medium"
+                                      >
+                                        {cnt.name}
+                                      </button>
+                                    ) : cnt ? (
+                                      <span className="ui-muted">{cnt.name}</span>
+                                    ) : null}
+                                    {cnt && item.storagePosition && <span aria-hidden="true">·</span>}
+                                    {item.storagePosition && <span>{item.storagePosition}</span>}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
 
                         <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -679,6 +803,26 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
                 className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
+            <div className="sm:col-span-12">
+              <label className="block text-xs font-medium ui-muted mb-1.5">Immagine di copertina (opzionale)</label>
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  onChange={(e) => setCoverFilePending(e.target.files?.[0] || null)}
+                  className="text-xs ui-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-[var(--accent-soft)] file:text-[var(--accent-ink)]"
+                />
+                {editingCol?.coverImageUrl && !coverFilePending && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCoverDirect(editingCol.id)}
+                    className="text-xs ui-danger hover:underline"
+                  >
+                    Rimuovi immagine attuale
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           <div className="border-t ui-border pt-4">
@@ -690,7 +834,7 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
               <button
                 type="button"
                 onClick={addBuilderField}
-                className="px-3 py-1.5 text-xs font-medium ui-accent-text ui-accent-soft hover:bg-[#dceaf2] rounded-md inline-flex items-center gap-1 whitespace-nowrap"
+                className="px-3 py-1.5 text-xs font-medium ui-accent-soft hover:opacity-90 rounded-md inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Aggiungi campo
@@ -847,7 +991,7 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
         >
           <form onSubmit={handleSaveItem} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-              <div className="sm:col-span-7">
+              <div className="sm:col-span-6">
                 <label className="block text-xs font-medium ui-muted mb-1">Nome elemento *</label>
                 <input
                   type="text"
@@ -857,11 +1001,20 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
                   className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div className="sm:col-span-5">
-                <label className="block text-xs font-medium ui-muted mb-1">Stanza / Posizione</label>
+              <div className="sm:col-span-6">
+                <label className="block text-xs font-medium ui-muted mb-1">Stanza</label>
                 <select
                   value={itemForm.roomId}
-                  onChange={(e) => setItemForm({ ...itemForm, roomId: e.target.value })}
+                  onChange={(e) => {
+                    const nextRoom = e.target.value;
+                    const currCnt = itemForm.storageContainerId ? containerMap.get(itemForm.storageContainerId) : undefined;
+                    setItemForm((prev) => ({
+                      ...prev,
+                      roomId: nextRoom,
+                      storageContainerId:
+                        nextRoom && currCnt?.roomId && currCnt.roomId !== nextRoom ? '' : prev.storageContainerId,
+                    }));
+                  }}
                   className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)] focus:outline-none focus:border-[var(--accent)]"
                 >
                   <option value="">Nessuna stanza</option>
@@ -869,6 +1022,41 @@ export function InventoriesView({ db, initialCollectionId, onRefresh, onToast }:
                     <option key={r.id} value={r.id}>{r.name}</option>
                   ))}
                 </select>
+              </div>
+              <div className="sm:col-span-7">
+                <label className="block text-xs font-medium ui-muted mb-1">Contenitore / Mobile (armadio, libreria, scaffale...)</label>
+                <select
+                  value={itemForm.storageContainerId}
+                  onChange={(e) => {
+                    const nextCntId = e.target.value;
+                    const cntObj = nextCntId ? containerMap.get(nextCntId) : undefined;
+                    setItemForm((prev) => ({
+                      ...prev,
+                      storageContainerId: nextCntId,
+                      roomId: cntObj?.roomId || prev.roomId,
+                    }));
+                  }}
+                  className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)] focus:outline-none focus:border-[var(--accent)]"
+                >
+                  <option value="">Nessun contenitore</option>
+                  {containers
+                    .filter((c) => !itemForm.roomId || !c.roomId || c.roomId === itemForm.roomId)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.type}{c.roomId ? ` · ${roomMap.get(c.roomId) || ''}` : ''})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="sm:col-span-5">
+                <label className="block text-xs font-medium ui-muted mb-1">Ripiano / Posizione esatta</label>
+                <input
+                  type="text"
+                  value={itemForm.storagePosition}
+                  onChange={(e) => setItemForm({ ...itemForm, storagePosition: e.target.value })}
+                  placeholder="es. Ripiano 2, Anta destra"
+                  className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
+                />
               </div>
               <div className="sm:col-span-4">
                 <label className="block text-xs font-medium ui-muted mb-1">Quantità</label>

@@ -1,14 +1,11 @@
-import React, { useRef, useState } from 'react';
-import { Check, Copy, Download, HardDrive, Moon, Sun, Upload } from 'lucide-react';
-import type { DimoraDatabase, HouseSettings, StorageStats } from '../types';
+import { useRef, useState } from 'react';
+import { Check, Copy, Download, HardDrive, Upload } from 'lucide-react';
+import type { DimoraDatabase, StorageStats } from '../types';
 import { api } from '../lib/api';
 import { formatBytes } from '../lib/format';
 
 interface SettingsDockerViewProps {
-  db: DimoraDatabase;
   storage: StorageStats;
-  theme: 'light' | 'dark';
-  onToggleTheme: () => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone?: 'ok' | 'err') => void;
 }
@@ -47,35 +44,13 @@ const TRUENAS_COMPOSE = `services:
       - /mnt/pool/apps/home-deck/data:/data`;
 
 export function SettingsDockerView({
-  db,
   storage,
-  theme,
-  onToggleTheme,
   onRefresh,
   onToast,
 }: SettingsDockerViewProps) {
-  const [form, setForm] = useState<HouseSettings>({ ...db.settings });
-  const [saving, setSaving] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [dockerTab, setDockerTab] = useState<'ubuntu' | 'truenas'>('ubuntu');
   const importRef = useRef<HTMLInputElement>(null);
-
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      await api.updateSettings({
-        ...form,
-        warningDaysAhead: Math.max(7, Math.min(365, Number(form.warningDaysAhead || 45))),
-      });
-      await onRefresh();
-      onToast('Impostazioni casa salvate');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Errore salvataggio', 'err');
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -103,145 +78,35 @@ export function SettingsDockerView({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* House Settings */}
-        <form onSubmit={handleSaveSettings} className="lg:col-span-7 ui-surface border rounded-xl p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-medium ui-ink">Profilo abitazione</h2>
-              <p className="text-xs ui-subtle mt-0.5">Dati principali mostrati nel registro domestico.</p>
-            </div>
-
-            <div className="flex items-center gap-1 p-1 ui-surface-muted border rounded-lg">
-              <button
-                type="button"
-                onClick={() => {
-                  if (theme !== 'light') onToggleTheme();
-                }}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  theme === 'light' ? 'bg-[var(--surface)] ui-ink shadow-sm border ui-border' : 'ui-muted'
-                }`}
-              >
-                <Sun className="w-3.5 h-3.5" />
-                Chiaro
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (theme !== 'dark') onToggleTheme();
-                }}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  theme === 'dark' ? 'bg-[var(--surface)] ui-ink shadow-sm border ui-border' : 'ui-muted'
-                }`}
-              >
-                <Moon className="w-3.5 h-3.5" />
-                Scuro
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium ui-muted mb-1">Nome abitazione *</label>
-              <input
-                type="text"
-                required
-                value={form.houseName}
-                onChange={(e) => setForm({ ...form, houseName: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium ui-muted mb-1">Intestatario</label>
-              <input
-                type="text"
-                value={form.ownerName}
-                onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium ui-muted mb-1">Indirizzo</label>
-              <input
-                type="text"
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium ui-muted mb-1">Preavviso scadenze garanzie (giorni)</label>
-              <input
-                type="number"
-                min="7"
-                max="365"
-                value={form.warningDaysAhead}
-                onChange={(e) => setForm({ ...form, warningDaysAhead: Number(e.target.value) })}
-                className="w-full px-3 py-2 text-sm border rounded-lg font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium ui-muted mb-1">Valuta</label>
-              <select
-                value={form.currency}
-                onChange={(e) => setForm({ ...form, currency: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg"
-              >
-                <option value="EUR">EUR (€)</option>
-                <option value="CHF">CHF</option>
-                <option value="USD">USD ($)</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="pt-2 flex justify-end">
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-lg disabled:opacity-60"
-            >
-              {saving ? 'Salvataggio...' : 'Salva impostazioni'}
-            </button>
-          </div>
-        </form>
-
-        {/* Storage & Backup */}
-        <div className="lg:col-span-5 ui-surface border rounded-xl p-6 space-y-5">
+      {/* Storage & Backup */}
+      <section className="ui-surface border rounded-xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <HardDrive className="w-5 h-5 ui-accent-text mt-0.5 shrink-0" />
             <div className="min-w-0">
               <h2 className="text-lg font-medium ui-ink">Archivio e backup</h2>
-              <p className="text-xs ui-subtle mt-0.5">Tutti i dati e gli allegati risiedono nella cartella persistente del container.</p>
+              <p className="text-xs ui-subtle mt-0.5">
+                Tutti i dati e gli allegati risiedono nella cartella persistente del container.
+              </p>
             </div>
           </div>
 
-          <dl className="divide-y ui-divider text-sm border-t border-b ui-border">
-            <div className="py-2.5 flex justify-between gap-4">
-              <dt className="ui-subtle">Database JSON</dt>
-              <dd className="font-mono tabular-nums ui-ink">{formatBytes(storage.dbSizeBytes)}</dd>
-            </div>
-            <div className="py-2.5 flex justify-between gap-4">
-              <dt className="ui-subtle">File caricati (PDF/Img)</dt>
-              <dd className="font-mono tabular-nums ui-ink">
-                {storage.uploadsCount} · {formatBytes(storage.uploadsSizeBytes)}
-              </dd>
-            </div>
-            <div className="py-2.5 flex justify-between gap-4">
-              <dt className="ui-subtle">Percorso volume</dt>
-              <dd className="font-mono text-xs ui-muted truncate max-w-[190px]" title={storage.dataDir}>
-                {storage.dataDir}
-              </dd>
-            </div>
-          </dl>
-
-          <div className="flex flex-wrap gap-2">
-            <a
-              href="/api/backup/export"
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await api.exportBackup();
+                  onToast('Backup esportato');
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Errore esportazione backup', 'err');
+                }
+              }}
               className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Download className="w-4 h-4" />
               Esporta backup JSON
-            </a>
+            </button>
             <input
               ref={importRef}
               type="file"
@@ -262,7 +127,26 @@ export function SettingsDockerView({
             </button>
           </div>
         </div>
-      </div>
+
+        <dl className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x ui-divider text-sm border-t ui-border pt-4">
+          <div className="py-2 sm:pr-6">
+            <dt className="text-xs ui-subtle">Database JSON</dt>
+            <dd className="mt-1 font-mono tabular-nums ui-ink">{formatBytes(storage.dbSizeBytes)}</dd>
+          </div>
+          <div className="py-2 sm:px-6">
+            <dt className="text-xs ui-subtle">File caricati (PDF/Img)</dt>
+            <dd className="mt-1 font-mono tabular-nums ui-ink">
+              {storage.uploadsCount} · {formatBytes(storage.uploadsSizeBytes)}
+            </dd>
+          </div>
+          <div className="py-2 sm:pl-6 min-w-0">
+            <dt className="text-xs ui-subtle">Percorso volume</dt>
+            <dd className="mt-1 font-mono text-xs ui-muted truncate" title={storage.dataDir}>
+              {storage.dataDir}
+            </dd>
+          </div>
+        </dl>
+      </section>
 
       {/* Docker Deployment Guide */}
       <section className="ui-surface border rounded-xl overflow-hidden">

@@ -159,7 +159,7 @@ export function MaintainersView({ db, onRefresh, onToast }: MaintainersViewProps
           onAction={openNew}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
           {filtered.map((m) => {
             const assetsCount = db.assets.filter((a) => a.maintainerId === m.id).length;
             const tasksCount = db.maintenanceTasks.filter((t) => t.maintainerId === m.id).length;

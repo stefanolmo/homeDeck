@@ -11,16 +11,43 @@ import type {
   MaintenanceLog,
   MaintenanceTask,
   Room,
+  StorageContainer,
   StorageStats,
+  AuthStatusResponse,
+  UserPublic,
+  UserRole,
 } from '../types';
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+// In-memory only session token (never persisted in localStorage/sessionStorage)
+let memoryToken: string | null = null;
+let onUnauthorizedCallback: (() => void) | null = null;
+
+export function setAuthToken(token: string | null): void {
+  memoryToken = token;
+}
+
+export function setUnauthorizedHandler(cb: (() => void) | null): void {
+  onUnauthorizedCallback = cb;
+}
+
+async function request<T>(url: string, options?: RequestInit & { skipAuthRedirect?: boolean }): Promise<T> {
+  const headers = new Headers(options?.headers || {});
+  headers.set('X-Requested-With', 'HomeDeck');
+  if (!(options?.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (memoryToken) {
+    headers.set('Authorization', `Bearer ${memoryToken}`);
+  }
   const res = await fetch(url, {
     ...options,
-    headers: options?.body instanceof FormData
-      ? options.headers
-      : { 'Content-Type': 'application/json', ...(options?.headers || {}) },
+    credentials: 'same-origin',
+    headers,
   });
+  if (res.status === 401 && !options?.skipAuthRedirect) {
+    memoryToken = null;
+    onUnauthorizedCallback?.();
+  }
   if (!res.ok) {
     let message = `Errore HTTP ${res.status}`;
     try {
@@ -35,10 +62,63 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // Auth
+  authStatus: () => request<AuthStatusResponse>('/api/auth/status', { skipAuthRedirect: true }),
+  authSetup: async (payload: { name: string; lastName?: string; email: string; password: string }) => {
+    const data = await request<{ token: string; user: UserPublic }>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      skipAuthRedirect: true,
+    });
+    setAuthToken(data.token);
+    return data;
+  },
+  authLogin: async (payload: { email: string; password: string }) => {
+    const data = await request<{ token: string; user: UserPublic }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      skipAuthRedirect: true,
+    });
+    setAuthToken(data.token);
+    return data;
+  },
+  authLogout: async () => {
+    try {
+      await request<{ ok: boolean }>('/api/auth/logout', { method: 'POST', skipAuthRedirect: true });
+    } finally {
+      setAuthToken(null);
+    }
+  },
+  updateMyProfile: (payload: { name: string; lastName?: string }) =>
+    request<{ user: UserPublic }>('/api/auth/profile', { method: 'PUT', body: JSON.stringify(payload) }),
+  changeMyPassword: (payload: { currentPassword: string; newPassword: string }) =>
+    request<{ ok: boolean; token?: string }>('/api/auth/change-password', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Users
+  listUsers: () => request<{ users: UserPublic[] }>('/api/users'),
+  createUser: (payload: { name: string; lastName?: string; email: string; password: string; role: UserRole }) =>
+    request<{ user: UserPublic }>('/api/users', { method: 'POST', body: JSON.stringify(payload) }),
+  updateUser: (id: string, payload: { name?: string; lastName?: string; email?: string; role?: UserRole; password?: string }) =>
+    request<{ user: UserPublic }>(`/api/users/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteUser: (id: string) =>
+    request<{ ok: boolean }>(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
   bootstrap: () => request<BootstrapResponse>('/api/bootstrap'),
 
   updateSettings: (payload: HouseSettings) =>
     request<HouseSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+  uploadHeroImage: (formData: FormData) =>
+    request<{ settings: HouseSettings; storage: StorageStats }>('/api/settings/hero-image', {
+      method: 'POST',
+      body: formData,
+    }),
+  resetHeroImage: () =>
+    request<{ settings: HouseSettings; storage: StorageStats }>('/api/settings/hero-image', {
+      method: 'DELETE',
+    }),
 
   // Floor plans
   createFloorPlan: (formData: FormData) =>
@@ -64,6 +144,32 @@ export const api = {
   deleteRoom: (id: string) =>
     request<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
+  // Storage containers (armadi, librerie, mensole, scaffali, box)
+  createStorageContainer: (payload: Omit<StorageContainer, 'id' | 'createdAt'>) =>
+    request<StorageContainer>('/api/storage-containers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateStorageContainer: (id: string, payload: Partial<Omit<StorageContainer, 'id' | 'createdAt'>>) =>
+    request<StorageContainer>(`/api/storage-containers/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteStorageContainer: (id: string) =>
+    request<{ ok: boolean; storage?: StorageStats }>(`/api/storage-containers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  uploadStorageContainerImage: (id: string, formData: FormData) =>
+    request<{ container: StorageContainer; storage: StorageStats }>(
+      `/api/storage-containers/${encodeURIComponent(id)}/image`,
+      { method: 'POST', body: formData },
+    ),
+  deleteStorageContainerImage: (id: string) =>
+    request<{ container: StorageContainer; storage: StorageStats }>(
+      `/api/storage-containers/${encodeURIComponent(id)}/image`,
+      { method: 'DELETE' },
+    ),
+
   // Collections
   createCollection: (payload: Omit<CustomCollection, 'id' | 'slug' | 'createdAt'>) =>
     request<CustomCollection>('/api/collections', { method: 'POST', body: JSON.stringify(payload) }),
@@ -73,7 +179,17 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   deleteCollection: (id: string) =>
-    request<{ ok: boolean }>(`/api/collections/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    request<{ ok: boolean; storage?: StorageStats }>(`/api/collections/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  uploadCollectionCover: (id: string, formData: FormData) =>
+    request<{ collection: CustomCollection; storage: StorageStats }>(
+      `/api/collections/${encodeURIComponent(id)}/cover`,
+      { method: 'POST', body: formData },
+    ),
+  deleteCollectionCover: (id: string) =>
+    request<{ collection: CustomCollection; storage: StorageStats }>(
+      `/api/collections/${encodeURIComponent(id)}/cover`,
+      { method: 'DELETE' },
+    ),
 
   // Inventory items
   createItem: (payload: Omit<InventoryItem, 'id' | 'createdAt' | 'updatedAt'>) =>
@@ -130,6 +246,21 @@ export const api = {
     }),
 
   // Backup
+  exportBackup: async (): Promise<void> => {
+    const headers = new Headers({ 'X-Requested-With': 'HomeDeck' });
+    if (memoryToken) headers.set('Authorization', `Bearer ${memoryToken}`);
+    const res = await fetch('/api/backup/export', { credentials: 'same-origin', headers });
+    if (!res.ok) throw new Error('Impossibile esportare il backup');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `home-deck-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
   importBackup: (data: DimoraDatabase) =>
     request<BootstrapResponse>('/api/backup/import', {
       method: 'POST',

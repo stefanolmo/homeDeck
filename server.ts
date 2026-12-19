@@ -7,7 +7,20 @@ import multer from 'multer';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
 import { createSeedDatabase } from './server/seed.ts';
+import {
+  AuthStore,
+  clearAuthCookie,
+  extractSessionToken,
+  isCookieCsrfSafe,
+  setAuthCookie,
+  type StoredUser,
+} from './server/auth.ts';
 import type { DimoraDatabase, MaintenanceFrequency, StorageStats } from './src/types.ts';
+
+interface AuthenticatedRequest extends Request {
+  authUser?: StoredUser;
+  authToken?: string;
+}
 
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -57,7 +70,11 @@ function loadDatabase(): DimoraDatabase {
     return seed;
   }
   const raw = fs.readFileSync(DB_PATH, 'utf-8');
-  return JSON.parse(raw) as DimoraDatabase;
+  const parsed = JSON.parse(raw) as DimoraDatabase;
+  if (!Array.isArray(parsed.storageContainers)) {
+    parsed.storageContainers = [];
+  }
+  return parsed;
 }
 
 function saveDatabase(db: DimoraDatabase): void {
@@ -167,10 +184,32 @@ const collectionInputSchema = z.object({
   fields: z.array(customFieldSchema).max(30),
 });
 
+const storageContainerInputSchema = z.object({
+  name: z.string().min(1).max(120),
+  type: z.enum([
+    'Armadio',
+    'Libreria',
+    'Scaffale',
+    'Mensola',
+    'Cassettiera',
+    'Box / Scatola',
+    'Credenza',
+    'Ripostiglio',
+    'Altro',
+  ]),
+  roomId: z.string().max(80).optional(),
+  parentContainerId: z.string().max(80).optional(),
+  imageUrl: safeUrlSchema.optional(),
+  dimensions: z.string().max(120).optional(),
+  notes: z.string().max(1000).optional(),
+});
+
 const itemInputSchema = z.object({
   collectionId: z.string().min(1).max(80),
   name: z.string().min(1).max(180),
   roomId: z.string().max(80).optional(),
+  storageContainerId: z.string().max(80).optional(),
+  storagePosition: z.string().max(120).optional(),
   quantity: z.number().int().nonnegative().max(1000000).default(1),
   valueEur: z.number().nonnegative().max(10000000).optional(),
   purchaseDate: z.string().max(20).optional(),
@@ -224,9 +263,39 @@ const maintainerInputSchema = z.object({
 const settingsInputSchema = z.object({
   houseName: z.string().min(1).max(120),
   address: z.string().max(240).default(''),
-  ownerName: z.string().max(120).default(''),
+  ownerName: z.string().max(240).default(''),
+  ownerIds: z.array(z.string().max(80)).max(20).optional(),
   warningDaysAhead: z.number().int().min(7).max(365),
   currency: z.string().min(1).max(10).default('EUR'),
+  heroImageUrl: safeUrlSchema.optional(),
+});
+
+const authSetupSchema = z.object({
+  name: z.string().min(1).max(100),
+  lastName: z.string().max(100).optional(),
+  email: z.string().email().max(160),
+  password: z.string().min(8).max(128),
+});
+
+const authLoginSchema = z.object({
+  email: z.string().email().max(160),
+  password: z.string().min(1).max(128),
+});
+
+const userCreateSchema = z.object({
+  name: z.string().min(1).max(100),
+  lastName: z.string().max(100).optional(),
+  email: z.string().email().max(160),
+  password: z.string().min(8).max(128),
+  role: z.enum(['admin', 'member']).default('member'),
+});
+
+const userUpdateSchema = z.object({
+  name: z.string().min(1).max(100).optional(),
+  lastName: z.string().max(100).optional(),
+  email: z.string().email().max(160).optional(),
+  role: z.enum(['admin', 'member']).optional(),
+  password: z.string().min(8).max(128).optional(),
 });
 
 const backupDatabaseSchema = z.object({
@@ -234,6 +303,7 @@ const backupDatabaseSchema = z.object({
   settings: settingsInputSchema,
   floorPlans: z.array(z.any()),
   rooms: z.array(z.any()),
+  storageContainers: z.array(z.any()).optional(),
   collections: z.array(z.any()),
   items: z.array(z.any()),
   assets: z.array(z.any()),
@@ -267,19 +337,46 @@ const upload = multer({
   },
 });
 
+const IMAGE_ONLY_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+const uploadImage = multer({
+  storage,
+  limits: { fileSize: 15 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (!IMAGE_ONLY_MIMES.has(file.mimetype)) {
+      cb(new Error('Formato immagine non supportato. Carica JPG, PNG, WebP o GIF.'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
 function sanitizeDisplayFilename(name: string): string {
   return path.basename(name).replace(/[\r\n"]/g, '_').slice(0, 140) || 'documento';
 }
 
-// Helper for checking floor plan reference cleanly
-function isFileUsedByFloorPlan(db: DimoraDatabase, fileName: string): boolean {
-  return db.floorPlans.some((p) => p.isUploadedFile && p.imageUrl === `/api/files/${encodeURIComponent(fileName)}`);
+function extractUploadedFileName(url?: string): string | null {
+  if (!url || !url.startsWith('/api/files/')) return null;
+  try {
+    return decodeURIComponent(url.replace('/api/files/', '').split('?')[0]);
+  } catch {
+    return null;
+  }
+}
+
+// Helper for checking floor plan, hero, and collection cover references cleanly
+function isFileStillReferenced(db: DimoraDatabase, fileName: string): boolean {
+  const targetUrl = `/api/files/${encodeURIComponent(fileName)}`;
+  if (db.documents.some((d) => d.fileName === fileName)) return true;
+  if (db.floorPlans.some((p) => p.isUploadedFile && p.imageUrl === targetUrl)) return true;
+  if (db.collections.some((c) => c.coverImageUrl === targetUrl)) return true;
+  if (db.storageContainers.some((s) => s.imageUrl === targetUrl)) return true;
+  if (db.settings.heroImageUrl === targetUrl) return true;
+  return false;
 }
 
 function cleanupOrphanFile(db: DimoraDatabase, fileName: string): void {
-  if (!fileName) return;
-  const usedInDocs = db.documents.some((d) => d.fileName === fileName);
-  if (usedInDocs || isFileUsedByFloorPlan(db, fileName)) return;
+  if (!fileName || isFileStillReferenced(db, fileName)) return;
   const safePath = resolveSafeUploadPath(fileName);
   if (safePath && fs.existsSync(safePath)) {
     fs.unlinkSync(safePath);
@@ -289,8 +386,27 @@ function cleanupOrphanFile(db: DimoraDatabase, fileName: string): void {
 async function startServer() {
   ensureDataDirs();
   let db = loadDatabase();
+  const authStore = new AuthStore(DATA_DIR);
+
+  function formatUserFullName(user?: { name: string; lastName?: string }): string {
+    if (!user) return '';
+    return [user.name, user.lastName].filter(Boolean).join(' ').trim();
+  }
+
+  function syncOwnerNamesFromIds(): void {
+    if (!Array.isArray(db.settings.ownerIds)) return;
+    const validIds = db.settings.ownerIds.filter((id) => Boolean(authStore.findById(id)));
+    db.settings.ownerIds = validIds;
+    if (validIds.length > 0) {
+      db.settings.ownerName = validIds
+        .map((id) => formatUserFullName(authStore.findById(id)))
+        .filter(Boolean)
+        .join(', ');
+    }
+  }
 
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '10mb' }));
 
@@ -301,34 +417,277 @@ async function startServer() {
     next();
   });
 
-  // Healthcheck for Docker & TrueNAS SCALE
+  // Public Healthcheck for Docker & TrueNAS SCALE (minimal output, no internal paths)
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
       app: 'home-deck',
-      dataDir: DATA_DIR,
       timestamp: new Date().toISOString(),
     });
   });
 
-  // Bootstrap endpoint
+  // Public Auth Status & First-Run Setup / Login / Logout
+  app.get('/api/auth/status', (req, res) => {
+    const needsSetup = authStore.needsSetup();
+    const { token } = extractSessionToken(req);
+    const user = token ? authStore.resolveSessionUser(token) : null;
+    res.json({
+      needsSetup,
+      authenticated: Boolean(user),
+      user: user ? authStore.toPublic(user) : null,
+    });
+  });
+
+  app.post('/api/auth/setup', (req, res) => {
+    if (!authStore.needsSetup()) {
+      res.status(403).json({ error: 'La configurazione iniziale è già stata completata' });
+      return;
+    }
+    const parsed = authSetupSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Inserisci nome, email valida e password di almeno 8 caratteri' });
+      return;
+    }
+    try {
+      const user = authStore.createUser({
+        name: parsed.data.name,
+        lastName: parsed.data.lastName,
+        email: parsed.data.email,
+        password: parsed.data.password,
+        role: 'admin',
+      });
+      // Automatically set the first admin as house owner
+      db.settings.ownerIds = [user.id];
+      db.settings.ownerName = formatUserFullName(user);
+      saveDatabase(db);
+
+      const token = authStore.createSession(user.id);
+      setAuthCookie(req, res, token);
+      res.status(201).json({ token, user: authStore.toPublic(user) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Errore creazione account' });
+    }
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (authStore.isRateLimited(ipKey)) {
+      res.status(429).json({ error: 'Troppi tentativi falliti. Riprova tra qualche minuto.' });
+      return;
+    }
+    const parsed = authLoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Inserisci email e password valide' });
+      return;
+    }
+    const user = authStore.findByEmail(parsed.data.email);
+    if (!user || !authStore.verifyPassword(parsed.data.password, user.passwordHash)) {
+      authStore.recordLoginFailure(ipKey);
+      res.status(401).json({ error: 'Email o password non corretti' });
+      return;
+    }
+    authStore.clearLoginFailures(ipKey);
+    const token = authStore.createSession(user.id);
+    setAuthCookie(req, res, token);
+    res.json({ token, user: authStore.toPublic(user) });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const { token } = extractSessionToken(req);
+    if (token) {
+      authStore.revokeSession(token);
+    }
+    clearAuthCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  // Require authenticated session for every remaining /api/* route
+  app.use('/api', (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const { token, source } = extractSessionToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Accesso richiesto' });
+      return;
+    }
+    if (source === 'cookie' && !isCookieCsrfSafe(req)) {
+      res.status(403).json({ error: 'Richiesta non autorizzata' });
+      return;
+    }
+    const user = authStore.resolveSessionUser(token);
+    if (!user) {
+      res.status(401).json({ error: 'Sessione scaduta o non valida' });
+      return;
+    }
+    req.authUser = user;
+    req.authToken = token;
+    next();
+  });
+
+  function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+    if (!req.authUser || req.authUser.role !== 'admin') {
+      res.status(403).json({ error: 'Operazione riservata agli amministratori' });
+      return;
+    }
+    next();
+  }
+
+  // Current User Profile & Password
+  app.put('/api/auth/profile', (req: AuthenticatedRequest, res) => {
+    const parsed = z
+      .object({
+        name: z.string().min(1).max(100),
+        lastName: z.string().max(100).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Inserisci un nome valido' });
+      return;
+    }
+    try {
+      const updated = authStore.updateUser(req.authUser!.id, {
+        name: parsed.data.name,
+        lastName: parsed.data.lastName,
+      });
+      syncOwnerNamesFromIds();
+      saveDatabase(db);
+      res.json({ user: authStore.toPublic(updated) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Errore aggiornamento profilo' });
+    }
+  });
+
+  app.post('/api/auth/change-password', (req: AuthenticatedRequest, res) => {
+    const parsed = z
+      .object({
+        currentPassword: z.string().min(1).max(128),
+        newPassword: z.string().min(8).max(128),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'La nuova password deve avere almeno 8 caratteri' });
+      return;
+    }
+    const user = authStore.findById(req.authUser!.id);
+    if (!user || !authStore.verifyPassword(parsed.data.currentPassword, user.passwordHash)) {
+      res.status(400).json({ error: 'Password attuale non corretta' });
+      return;
+    }
+    try {
+      authStore.updateUser(user.id, { password: parsed.data.newPassword });
+      // Issue a fresh token for the current device so the user stays signed in
+      const nextToken = authStore.createSession(user.id);
+      setAuthCookie(req, res, nextToken);
+      res.json({ ok: true, token: nextToken });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Errore cambio password' });
+    }
+  });
+
+  // Household Users Management
+  app.get('/api/users', (_req, res) => {
+    res.json({ users: authStore.listPublicUsers() });
+  });
+
+  app.post('/api/users', requireAdmin, (req, res) => {
+    const parsed = userCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Compila nome, email valida e password di almeno 8 caratteri' });
+      return;
+    }
+    try {
+      const created = authStore.createUser(parsed.data);
+      res.status(201).json({ user: authStore.toPublic(created) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Errore creazione utente' });
+    }
+  });
+
+  app.put('/api/users/:id', requireAdmin, (req, res) => {
+    const parsed = userUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati utente non validi (password min. 8 caratteri)' });
+      return;
+    }
+    try {
+      const updated = authStore.updateUser(req.params.id, parsed.data);
+      syncOwnerNamesFromIds();
+      saveDatabase(db);
+      res.json({ user: authStore.toPublic(updated) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Errore aggiornamento utente' });
+    }
+  });
+
+  app.delete('/api/users/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    if (req.params.id === req.authUser?.id) {
+      res.status(400).json({ error: 'Non puoi eliminare il tuo account mentre sei connesso' });
+      return;
+    }
+    try {
+      authStore.deleteUser(req.params.id);
+      if (Array.isArray(db.settings.ownerIds)) {
+        db.settings.ownerIds = db.settings.ownerIds.filter((id) => id !== req.params.id);
+        syncOwnerNamesFromIds();
+        saveDatabase(db);
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Errore eliminazione utente' });
+    }
+  });
+
+  // Bootstrap endpoint (authenticated)
   app.get('/api/bootstrap', (_req, res) => {
     res.json({
       db,
       storage: getStorageStats(),
+      users: authStore.listPublicUsers(),
     });
   });
 
-  // Settings
-  app.put('/api/settings', (req, res) => {
+  // Settings (Admin only)
+  app.put('/api/settings', requireAdmin, (req, res) => {
     const parsed = settingsInputSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Dati impostazioni non validi' });
       return;
     }
-    db.settings = parsed.data;
+    const nextOwnerIds = parsed.data.ownerIds
+      ? Array.from(new Set(parsed.data.ownerIds)).filter((id) => Boolean(authStore.findById(id)))
+      : db.settings.ownerIds;
+
+    db.settings = {
+      ...db.settings,
+      ...parsed.data,
+      ownerIds: nextOwnerIds,
+      heroImageUrl: parsed.data.heroImageUrl !== undefined ? parsed.data.heroImageUrl : db.settings.heroImageUrl,
+    };
+    if (nextOwnerIds && nextOwnerIds.length > 0) {
+      syncOwnerNamesFromIds();
+    } else if (parsed.data.ownerIds && parsed.data.ownerIds.length === 0) {
+      db.settings.ownerName = '';
+    }
     saveDatabase(db);
     res.json(db.settings);
+  });
+
+  app.post('/api/settings/hero-image', requireAdmin, uploadImage.single('image'), (req, res) => {
+    if (!req.file) {
+      res.status(400).json({ error: 'Seleziona un file immagine (JPG, PNG, WebP o GIF)' });
+      return;
+    }
+    const prevFile = extractUploadedFileName(db.settings.heroImageUrl);
+    db.settings.heroImageUrl = `/api/files/${encodeURIComponent(req.file.filename)}`;
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json({ settings: db.settings, storage: getStorageStats() });
+  });
+
+  app.delete('/api/settings/hero-image', requireAdmin, (_req, res) => {
+    const prevFile = extractUploadedFileName(db.settings.heroImageUrl);
+    delete db.settings.heroImageUrl;
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json({ settings: db.settings, storage: getStorageStats() });
   });
 
   // Safe uploaded file serving
@@ -492,12 +851,131 @@ async function startServer() {
     const roomId = req.params.id;
     db.rooms = db.rooms.filter((r) => r.id !== roomId);
     // Clear dangling references safely
+    db.storageContainers = db.storageContainers.map((s) =>
+      s.roomId === roomId ? { ...s, roomId: undefined } : s,
+    );
     db.items = db.items.map((i) => (i.roomId === roomId ? { ...i, roomId: undefined } : i));
     db.assets = db.assets.map((a) => (a.roomId === roomId ? { ...a, roomId: undefined } : a));
     db.maintenanceTasks = db.maintenanceTasks.map((t) => (t.roomId === roomId ? { ...t, roomId: undefined } : t));
     db.documents = db.documents.map((d) => (d.roomId === roomId ? { ...d, roomId: undefined } : d));
     saveDatabase(db);
     res.json({ ok: true });
+  });
+
+  // Helper to detect circular container nesting
+  function wouldCreateContainerCycle(containerId: string, candidateParentId?: string): boolean {
+    let curr = candidateParentId;
+    const seen = new Set<string>([containerId]);
+    while (curr) {
+      if (seen.has(curr)) return true;
+      seen.add(curr);
+      const next = db.storageContainers.find((c) => c.id === curr);
+      curr = next?.parentContainerId;
+    }
+    return false;
+  }
+
+  // Storage Containers (armadi, librerie, mensole, scaffali, box)
+  app.post('/api/storage-containers', (req, res) => {
+    const parsed = storageContainerInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati contenitore non validi' });
+      return;
+    }
+    const container = {
+      id: newId('cnt'),
+      ...parsed.data,
+      roomId: parsed.data.roomId || undefined,
+      parentContainerId: parsed.data.parentContainerId || undefined,
+      createdAt: new Date().toISOString(),
+    };
+    db.storageContainers.push(container);
+    saveDatabase(db);
+    res.status(201).json(container);
+  });
+
+  app.put('/api/storage-containers/:id', (req, res) => {
+    const idx = db.storageContainers.findIndex((s) => s.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Contenitore non trovato' });
+      return;
+    }
+    const parsed = storageContainerInputSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati aggiornamento contenitore non validi' });
+      return;
+    }
+    if (
+      parsed.data.parentContainerId &&
+      wouldCreateContainerCycle(req.params.id, parsed.data.parentContainerId)
+    ) {
+      res.status(400).json({ error: 'Un contenitore non può essere inserito dentro se stesso' });
+      return;
+    }
+    const current = db.storageContainers[idx];
+    db.storageContainers[idx] = {
+      ...current,
+      ...parsed.data,
+      roomId: parsed.data.roomId !== undefined ? parsed.data.roomId || undefined : current.roomId,
+      parentContainerId:
+        parsed.data.parentContainerId !== undefined
+          ? parsed.data.parentContainerId || undefined
+          : current.parentContainerId,
+      imageUrl: parsed.data.imageUrl !== undefined ? parsed.data.imageUrl : current.imageUrl,
+    };
+    saveDatabase(db);
+    res.json(db.storageContainers[idx]);
+  });
+
+  app.post('/api/storage-containers/:id/image', uploadImage.single('image'), (req, res) => {
+    const container = db.storageContainers.find((s) => s.id === req.params.id);
+    if (!container) {
+      if (req.file) {
+        const p = resolveSafeUploadPath(req.file.filename);
+        if (p && fs.existsSync(p)) fs.unlinkSync(p);
+      }
+      res.status(404).json({ error: 'Contenitore non trovato' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Seleziona un file immagine (JPG, PNG, WebP o GIF)' });
+      return;
+    }
+    const prevFile = extractUploadedFileName(container.imageUrl);
+    container.imageUrl = `/api/files/${encodeURIComponent(req.file.filename)}`;
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json({ container, storage: getStorageStats() });
+  });
+
+  app.delete('/api/storage-containers/:id/image', (req, res) => {
+    const container = db.storageContainers.find((s) => s.id === req.params.id);
+    if (!container) {
+      res.status(404).json({ error: 'Contenitore non trovato' });
+      return;
+    }
+    const prevFile = extractUploadedFileName(container.imageUrl);
+    delete container.imageUrl;
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json({ container, storage: getStorageStats() });
+  });
+
+  app.delete('/api/storage-containers/:id', (req, res) => {
+    const id = req.params.id;
+    const removed = db.storageContainers.find((s) => s.id === id);
+    db.storageContainers = db.storageContainers
+      .filter((s) => s.id !== id)
+      .map((s) => (s.parentContainerId === id ? { ...s, parentContainerId: undefined } : s));
+    db.items = db.items.map((i) =>
+      i.storageContainerId === id
+        ? { ...i, storageContainerId: undefined, storagePosition: undefined }
+        : i,
+    );
+    const prevFile = extractUploadedFileName(removed?.imageUrl);
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json({ ok: true, storage: getStorageStats() });
   });
 
   // Custom Collections
@@ -542,12 +1020,49 @@ async function startServer() {
     res.json(db.collections[idx]);
   });
 
+  app.post('/api/collections/:id/cover', uploadImage.single('image'), (req, res) => {
+    const col = db.collections.find((c) => c.id === req.params.id);
+    if (!col) {
+      if (req.file) {
+        const p = resolveSafeUploadPath(req.file.filename);
+        if (p && fs.existsSync(p)) fs.unlinkSync(p);
+      }
+      res.status(404).json({ error: 'Inventario non trovato' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Seleziona un file immagine (JPG, PNG, WebP o GIF)' });
+      return;
+    }
+    const prevFile = extractUploadedFileName(col.coverImageUrl);
+    col.coverImageUrl = `/api/files/${encodeURIComponent(req.file.filename)}`;
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json({ collection: col, storage: getStorageStats() });
+  });
+
+  app.delete('/api/collections/:id/cover', (req, res) => {
+    const col = db.collections.find((c) => c.id === req.params.id);
+    if (!col) {
+      res.status(404).json({ error: 'Inventario non trovato' });
+      return;
+    }
+    const prevFile = extractUploadedFileName(col.coverImageUrl);
+    delete col.coverImageUrl;
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json({ collection: col, storage: getStorageStats() });
+  });
+
   app.delete('/api/collections/:id', (req, res) => {
     const colId = req.params.id;
+    const removed = db.collections.find((c) => c.id === colId);
     db.collections = db.collections.filter((c) => c.id !== colId);
     db.items = db.items.filter((i) => i.collectionId !== colId);
+    const prevFile = extractUploadedFileName(removed?.coverImageUrl);
+    if (prevFile) cleanupOrphanFile(db, prevFile);
     saveDatabase(db);
-    res.json({ ok: true });
+    res.json({ ok: true, storage: getStorageStats() });
   });
 
   // Inventory Items
@@ -855,21 +1370,26 @@ async function startServer() {
     res.json({ ok: true, storage: getStorageStats() });
   });
 
-  // Backup export & import
-  app.get('/api/backup/export', (_req, res) => {
+  // Backup export & import (Admin only)
+  app.get('/api/backup/export', requireAdmin, (_req, res) => {
     const dateStamp = new Date().toISOString().slice(0, 10);
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="home-deck-backup-${dateStamp}.json"`);
     res.send(JSON.stringify(db, null, 2));
   });
 
-  app.post('/api/backup/import', (req, res) => {
+  app.post('/api/backup/import', requireAdmin, (req, res) => {
     const parsed = backupDatabaseSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'File di backup non valido o struttura incompatibile' });
       return;
     }
-    db = parsed.data as DimoraDatabase;
+    db = {
+      ...(parsed.data as DimoraDatabase),
+      storageContainers: Array.isArray(parsed.data.storageContainers)
+        ? parsed.data.storageContainers
+        : [],
+    };
     saveDatabase(db);
     res.json({ db, storage: getStorageStats() });
   });

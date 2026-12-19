@@ -44,11 +44,36 @@ export interface CustomCollection {
   createdAt: string;
 }
 
+export type StorageContainerType =
+  | 'Armadio'
+  | 'Libreria'
+  | 'Scaffale'
+  | 'Mensola'
+  | 'Cassettiera'
+  | 'Box / Scatola'
+  | 'Credenza'
+  | 'Ripostiglio'
+  | 'Altro';
+
+export interface StorageContainer {
+  id: string;
+  name: string;
+  type: StorageContainerType;
+  roomId?: string;
+  parentContainerId?: string;
+  imageUrl?: string;
+  dimensions?: string;
+  notes?: string;
+  createdAt: string;
+}
+
 export interface InventoryItem {
   id: string;
   collectionId: string;
   name: string;
   roomId?: string;
+  storageContainerId?: string;
+  storagePosition?: string;
   quantity: number;
   valueEur?: number;
   purchaseDate?: string;
@@ -157,12 +182,31 @@ export interface HouseDocument {
   notes?: string;
 }
 
+export type UserRole = 'admin' | 'member';
+
+export interface UserPublic {
+  id: string;
+  name: string;
+  lastName?: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+}
+
+export interface AuthStatusResponse {
+  needsSetup: boolean;
+  authenticated: boolean;
+  user: UserPublic | null;
+}
+
 export interface HouseSettings {
   houseName: string;
   address: string;
   ownerName: string;
+  ownerIds?: string[];
   warningDaysAhead: number;
   currency: string;
+  heroImageUrl?: string;
 }
 
 export interface DimoraDatabase {
@@ -170,6 +214,7 @@ export interface DimoraDatabase {
   settings: HouseSettings;
   floorPlans: FloorPlan[];
   rooms: Room[];
+  storageContainers: StorageContainer[];
   collections: CustomCollection[];
   items: InventoryItem[];
   assets: AssetWarranty[];
@@ -189,4 +234,5 @@ export interface StorageStats {
 export interface BootstrapResponse {
   db: DimoraDatabase;
   storage: StorageStats;
+  users?: UserPublic[];
 }

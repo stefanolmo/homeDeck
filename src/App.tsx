@@ -4,18 +4,20 @@ import {
   FileText,
   Home,
   Layers,
+  LogOut,
   Map as MapIcon,
   Menu,
   Moon,
   Search,
   Server,
+  Settings,
   ShieldCheck,
   Sun,
   Users,
   X,
 } from 'lucide-react';
-import type { DimoraDatabase, StorageStats } from './types';
-import { api } from './lib/api';
+import type { DimoraDatabase, StorageStats, UserPublic } from './types';
+import { api, setUnauthorizedHandler } from './lib/api';
 import { getTaskInfo } from './lib/format';
 import { OverviewView, type NavSection } from './components/OverviewView';
 import { FloorPlanView } from './components/FloorPlanView';
@@ -24,7 +26,10 @@ import { WarrantiesView } from './components/WarrantiesView';
 import { MaintenanceView } from './components/MaintenanceView';
 import { MaintainersView } from './components/MaintainersView';
 import { DocumentsView } from './components/DocumentsView';
+import { SettingsView } from './components/SettingsView';
 import { SettingsDockerView } from './components/SettingsDockerView';
+import { AuthScreen } from './components/AuthScreen';
+import { HomeDeckLogo } from './components/ui/HomeDeckLogo';
 import { Modal } from './components/ui/Modal';
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; Icon: typeof Home }> = [
@@ -35,21 +40,27 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; Icon: typeof Home }> = [
   { id: 'maintenance', label: 'Manutenzioni', Icon: CalendarClock },
   { id: 'maintainers', label: 'Manutentori', Icon: Users },
   { id: 'documents', label: 'Documenti e manuali', Icon: FileText },
-  { id: 'settings', label: 'Docker e backup', Icon: Server },
+  { id: 'settings', label: 'Impostazioni', Icon: Settings },
+  { id: 'docker', label: 'Docker e backup', Icon: Server },
 ];
 
 const SECTION_META: Record<NavSection, { title: string; subtitle: string }> = {
   overview: { title: 'Panoramica', subtitle: 'Riepilogo generale, scadenze e accesso rapido.' },
   floorplan: { title: 'Stanze e planimetrie', subtitle: 'Mappa interattiva dei locali con segnaposto e schede collegate.' },
-  inventories: { title: 'Inventari personalizzabili', subtitle: 'Crea collezioni su misura per oggetti, filamenti 3D, musica, libri e altro.' },
+  inventories: { title: 'Inventari', subtitle: 'Gestisci collezioni e oggetti di casa con campi e immagini su misura.' },
   warranties: { title: 'Garanzie ed elettrodomestici', subtitle: 'Monitoraggio scadenze, seriali, fornitori e manuali di impianti e apparati.' },
   maintenance: { title: 'Scheduler manutenzioni', subtitle: 'Scadenzario periodico con vista calendario e storico interventi.' },
   maintainers: { title: 'Rubrica manutentori', subtitle: 'Contatti diretti e note di intervento dei tecnici di fiducia.' },
   documents: { title: 'Archivio documenti e manuali', subtitle: 'Conservazione locale sicura di PDF, ricevute, certificati e planimetrie.' },
-  settings: { title: 'Docker e backup', subtitle: 'Impostazioni abitazione, esportazione dati e file per Ubuntu 26.04 e TrueNAS SCALE.' },
+  settings: { title: 'Impostazioni', subtitle: 'Immagine di copertina della casa, profilo abitazione e tema interfaccia.' },
+  docker: { title: 'Docker e backup', subtitle: 'Archivio locale, esportazione dati e file per Ubuntu 26.04 e TrueNAS SCALE.' },
 };
 
 export default function App() {
+  const [authState, setAuthState] = useState<'loading' | 'setup' | 'login' | 'authenticated'>('loading');
+  const [currentUser, setCurrentUser] = useState<UserPublic | null>(null);
+  const [users, setUsers] = useState<UserPublic[]>([]);
+
   const [db, setDb] = useState<DimoraDatabase | null>(null);
   const [storage, setStorage] = useState<StorageStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -63,7 +74,13 @@ export default function App() {
   });
 
   const [section, setSection] = useState<NavSection>('overview');
-  const [navPayload, setNavPayload] = useState<{ collectionId?: string; roomId?: string }>({});
+  const [navPayload, setNavPayload] = useState<{
+    collectionId?: string;
+    roomId?: string;
+    roomFilterId?: string;
+    tab?: 'plan' | 'containers';
+    containerId?: string;
+  }>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -96,6 +113,9 @@ export default function App() {
       const data = await api.bootstrap();
       setDb(data.db);
       setStorage(data.storage);
+      if (Array.isArray(data.users)) {
+        setUsers(data.users);
+      }
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Impossibile caricare i dati');
@@ -104,9 +124,59 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => {
-    refresh();
+  const checkAuth = useCallback(async () => {
+    try {
+      const status = await api.authStatus();
+      if (status.needsSetup) {
+        setAuthState('setup');
+        setCurrentUser(null);
+        setLoading(false);
+        return;
+      }
+      if (!status.authenticated || !status.user) {
+        setAuthState('login');
+        setCurrentUser(null);
+        setLoading(false);
+        return;
+      }
+      setCurrentUser(status.user);
+      setAuthState('authenticated');
+      await refresh();
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Impossibile contattare il server');
+      setLoading(false);
+    }
   }, [refresh]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setCurrentUser(null);
+      setDb(null);
+      setStorage(null);
+      setAuthState('login');
+      showToast('Sessione scaduta. Accedi di nuovo.', 'err');
+    });
+    checkAuth();
+    return () => setUnauthorizedHandler(null);
+  }, [checkAuth, showToast]);
+
+  const handleAuthenticated = async (user: UserPublic) => {
+    setCurrentUser(user);
+    setAuthState('authenticated');
+    setLoading(true);
+    setSection('overview');
+    await refresh();
+  };
+
+  const handleLogout = async () => {
+    await api.authLogout();
+    setCurrentUser(null);
+    setDb(null);
+    setStorage(null);
+    setUsers([]);
+    setAuthState('login');
+    showToast('Disconnesso');
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -119,7 +189,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const handleNavigate = (next: NavSection, payload?: { collectionId?: string; roomId?: string }) => {
+  const handleNavigate = (
+    next: NavSection,
+    payload?: {
+      collectionId?: string;
+      roomId?: string;
+      roomFilterId?: string;
+      tab?: 'plan' | 'containers';
+      containerId?: string;
+    },
+  ) => {
     setSection(next);
     setNavPayload(payload || {});
     setMobileMenuOpen(false);
@@ -144,18 +223,55 @@ export default function App() {
   const searchResults = useMemo(() => {
     if (!db || !globalQuery.trim()) return [];
     const q = globalQuery.trim().toLowerCase();
-    const hits: Array<{ id: string; group: string; title: string; subtitle: string; target: NavSection; payload?: { collectionId?: string; roomId?: string } }> = [];
+    const hits: Array<{
+      id: string;
+      group: string;
+      title: string;
+      subtitle: string;
+      target: NavSection;
+      payload?: { collectionId?: string; roomId?: string; tab?: 'plan' | 'containers'; containerId?: string };
+    }> = [];
+
+    const roomMap = new Map(db.rooms.map((r) => [r.id, r.name]));
+    const containerMap = new Map((db.storageContainers || []).map((c) => [c.id, c]));
 
     for (const r of db.rooms) {
       if (r.name.toLowerCase().includes(q) || r.type.toLowerCase().includes(q)) {
-        hits.push({ id: r.id, group: 'Stanze', title: r.name, subtitle: `${r.type} · ${r.floor}`, target: 'floorplan', payload: { roomId: r.id } });
+        hits.push({ id: r.id, group: 'Stanze', title: r.name, subtitle: `${r.type} · ${r.floor}`, target: 'floorplan', payload: { roomId: r.id, tab: 'plan' } });
+      }
+    }
+    for (const c of db.storageContainers || []) {
+      const rName = c.roomId ? roomMap.get(c.roomId) || '' : '';
+      if (`${c.name} ${c.type} ${rName} ${c.notes || ''}`.toLowerCase().includes(q)) {
+        hits.push({
+          id: c.id,
+          group: 'Contenitori',
+          title: c.name,
+          subtitle: [c.type, rName].filter(Boolean).join(' · '),
+          target: 'floorplan',
+          payload: { tab: 'containers', containerId: c.id },
+        });
       }
     }
     const colMap = new Map(db.collections.map((c) => [c.id, c.name]));
     for (const i of db.items) {
-      const match = i.name.toLowerCase().includes(q) || Object.values(i.fields).some((v) => String(v).toLowerCase().includes(q));
+      const rName = i.roomId ? roomMap.get(i.roomId) || '' : '';
+      const cntName = i.storageContainerId ? containerMap.get(i.storageContainerId)?.name || '' : '';
+      const match =
+        i.name.toLowerCase().includes(q) ||
+        cntName.toLowerCase().includes(q) ||
+        (i.storagePosition || '').toLowerCase().includes(q) ||
+        Object.values(i.fields).some((v) => String(v).toLowerCase().includes(q));
       if (match) {
-        hits.push({ id: i.id, group: colMap.get(i.collectionId) || 'Inventario', title: i.name, subtitle: `Quantità ${i.quantity}`, target: 'inventories', payload: { collectionId: i.collectionId } });
+        const location = [rName, cntName, i.storagePosition].filter(Boolean).join(' → ');
+        hits.push({
+          id: i.id,
+          group: colMap.get(i.collectionId) || 'Inventario',
+          title: i.name,
+          subtitle: location || `Quantità ${i.quantity}`,
+          target: 'inventories',
+          payload: { collectionId: i.collectionId },
+        });
       }
     }
     for (const a of db.assets) {
@@ -181,10 +297,22 @@ export default function App() {
     return hits.slice(0, 18);
   }, [db, globalQuery]);
 
-  if (loading) {
+  if (authState === 'setup' || authState === 'login') {
+    return (
+      <AuthScreen
+        mode={authState}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
+  if (loading || authState === 'loading') {
     return (
       <div className="min-h-screen ui-canvas flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
+        <div className="text-center space-y-2 flex flex-col items-center">
+          <HomeDeckLogo className="w-10 h-10 mb-1" />
           <p className="text-2xl font-medium ui-ink font-[var(--font-display)]">Home Deck</p>
           <p className="text-sm ui-subtle">Caricamento archivio domestico...</p>
         </div>
@@ -192,7 +320,7 @@ export default function App() {
     );
   }
 
-  if (loadError || !db || !storage) {
+  if (loadError || !db || !storage || !currentUser) {
     return (
       <div className="min-h-screen ui-canvas flex items-center justify-center p-6">
         <div className="max-w-md w-full ui-surface border rounded-xl p-6 text-center space-y-3">
@@ -202,7 +330,8 @@ export default function App() {
             type="button"
             onClick={() => {
               setLoading(true);
-              refresh();
+              setLoadError(null);
+              checkAuth();
             }}
             className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-lg"
           >
@@ -213,15 +342,20 @@ export default function App() {
     );
   }
 
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => item.id !== 'docker' || currentUser.role === 'admin',
+  );
+
   const sidebarContent = (
     <div className="flex flex-col h-full">
       <div className="h-16 px-6 flex items-center justify-between border-b ui-border shrink-0">
         <button
           type="button"
           onClick={() => handleNavigate('overview')}
-          className="text-xl font-semibold tracking-tight ui-ink font-[var(--font-display)] whitespace-nowrap"
+          className="inline-flex items-center gap-2.5 text-xl font-semibold tracking-tight ui-ink font-[var(--font-display)] whitespace-nowrap"
         >
-          Home Deck
+          <HomeDeckLogo className="w-7 h-7 shrink-0" />
+          <span>Home Deck</span>
         </button>
         <button
           type="button"
@@ -234,7 +368,7 @@ export default function App() {
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-        {NAV_ITEMS.map(({ id, label, Icon }) => {
+        {visibleNavItems.map(({ id, label, Icon }) => {
           const active = section === id;
           return (
             <button
@@ -262,6 +396,31 @@ export default function App() {
       </nav>
 
       <div className="px-4 py-4 border-t ui-border space-y-3 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-full ui-accent-soft flex items-center justify-center text-xs font-semibold shrink-0">
+              {((currentUser.name?.trim().slice(0, 1) || '') + (currentUser.lastName?.trim().slice(0, 1) || '')).toUpperCase() || '?'}
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold ui-ink truncate">
+                {[currentUser.name, currentUser.lastName].filter(Boolean).join(' ')}
+              </p>
+              <p className="text-[11px] ui-subtle truncate">
+                {currentUser.role === 'admin' ? 'Amministratore' : 'Membro'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="Esci"
+            title="Esci"
+            className="p-1.5 ui-subtle hover:text-[var(--status-danger)] hover:bg-red-500/15 rounded-md transition-colors shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={toggleTheme}
@@ -310,7 +469,7 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 ui-surface border-b ui-border sticky top-0 z-30 px-4 sm:px-8 flex items-center justify-between gap-4">
+        <header className="h-16 ui-surface border-b ui-border sticky top-0 z-30 px-4 sm:px-6 lg:px-8 2xl:px-10 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -345,7 +504,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-8 py-6 sm:py-8">
+        <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 2xl:px-10 py-6 sm:py-8">
           {section !== 'overview' && (
             <div className="mb-6">
               <h1 className="text-2xl sm:text-3xl font-medium ui-ink">{meta.title}</h1>
@@ -364,6 +523,11 @@ export default function App() {
             <FloorPlanView
               db={db}
               initialRoomId={navPayload.roomId}
+              initialTab={navPayload.tab}
+              initialContainerId={navPayload.containerId}
+              onNavigateToInventory={(collectionId, roomId) =>
+                handleNavigate('inventories', { collectionId, roomFilterId: roomId })
+              }
               onRefresh={refresh}
               onToast={showToast}
             />
@@ -372,6 +536,8 @@ export default function App() {
             <InventoriesView
               db={db}
               initialCollectionId={navPayload.collectionId}
+              initialRoomFilter={navPayload.roomFilterId}
+              onOpenContainer={(containerId) => handleNavigate('floorplan', { tab: 'containers', containerId })}
               onRefresh={refresh}
               onToast={showToast}
             />
@@ -389,11 +555,20 @@ export default function App() {
             <DocumentsView db={db} onRefresh={refresh} onToast={showToast} />
           )}
           {section === 'settings' && (
-            <SettingsDockerView
+            <SettingsView
               db={db}
-              storage={storage}
+              users={users}
+              currentUser={currentUser}
               theme={theme}
               onToggleTheme={toggleTheme}
+              onUserUpdated={(updated) => setCurrentUser(updated)}
+              onRefresh={refresh}
+              onToast={showToast}
+            />
+          )}
+          {section === 'docker' && currentUser.role === 'admin' && (
+            <SettingsDockerView
+              storage={storage}
               onRefresh={refresh}
               onToast={showToast}
             />

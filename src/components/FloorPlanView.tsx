@@ -1,5 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
+  ArrowRight,
   FileText,
   MapPin,
   Move,
@@ -16,20 +18,54 @@ import { api } from '../lib/api';
 import { formatDateIT, getWarrantyInfo, isSafeHref } from '../lib/format';
 import { Drawer, Modal } from './ui/Modal';
 import { EmptyState } from './ui/EmptyState';
+import { CollectionIcon } from './ui/CollectionIcon';
+import { ContainersPanel } from './ContainersPanel';
 
 interface FloorPlanViewProps {
   db: DimoraDatabase;
   initialRoomId?: string;
+  initialTab?: 'plan' | 'containers';
+  initialContainerId?: string;
+  onNavigateToInventory?: (collectionId: string, roomId?: string) => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
-export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPlanViewProps) {
+export function FloorPlanView({
+  db,
+  initialRoomId,
+  initialTab,
+  initialContainerId,
+  onNavigateToInventory,
+  onRefresh,
+  onToast,
+}: FloorPlanViewProps) {
+  const [activeTab, setActiveTab] = useState<'plan' | 'containers'>(initialTab || 'plan');
+  const [focusedContainerId, setFocusedContainerId] = useState<string | undefined>(initialContainerId);
+  const [presetCreateRoomId, setPresetCreateRoomId] = useState<string | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string>(db.floorPlans[0]?.id || '');
   const [activeRoomId, setActiveRoomId] = useState<string | null>(initialRoomId || null);
   const [editPinsMode, setEditPinsMode] = useState(false);
   const [placingRoomId, setPlacingRoomId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
+
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (initialContainerId) {
+      setActiveTab('containers');
+      setFocusedContainerId(initialContainerId);
+    }
+  }, [initialContainerId]);
+
+  useEffect(() => {
+    if (initialRoomId) {
+      setActiveTab('plan');
+      setActiveRoomId(initialRoomId);
+    }
+  }, [initialRoomId]);
 
   // Modals
   const [roomModalOpen, setRoomModalOpen] = useState(false);
@@ -185,28 +221,112 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
     }
   };
 
+  const containers = db.storageContainers || [];
+  const containerMap = new Map(containers.map((c) => [c.id, c]));
+  const roomLinkedContainers = activeRoom ? containers.filter((c) => c.roomId === activeRoom.id) : [];
   const roomLinkedItems = activeRoom ? db.items.filter((i) => i.roomId === activeRoom.id) : [];
   const roomLinkedAssets = activeRoom ? db.assets.filter((a) => a.roomId === activeRoom.id) : [];
   const roomLinkedTasks = activeRoom ? db.maintenanceTasks.filter((t) => t.roomId === activeRoom.id) : [];
   const roomLinkedDocs = activeRoom ? db.documents.filter((d) => d.roomId === activeRoom.id) : [];
-  const collectionNameMap = new Map(db.collections.map((c) => [c.id, c.name]));
+  const roomCollectionSummary = useMemo(() => {
+    if (!activeRoom) return [];
+    const grouped = new Map<string, { entries: number; units: number; unassigned: number }>();
+    for (const item of roomLinkedItems) {
+      const prev = grouped.get(item.collectionId) || { entries: 0, units: 0, unassigned: 0 };
+      prev.entries += 1;
+      prev.units += item.quantity;
+      if (!item.storageContainerId) prev.unassigned += 1;
+      grouped.set(item.collectionId, prev);
+    }
+    return Array.from(grouped.entries())
+      .map(([collectionId, stats]) => ({
+        collection: db.collections.find((c) => c.id === collectionId),
+        ...stats,
+      }))
+      .filter((row) => Boolean(row.collection))
+      .sort((a, b) => b.entries - a.entries);
+  }, [activeRoom, roomLinkedItems, db.collections]);
 
-  if (!currentPlan) {
+  if (!currentPlan && activeTab === 'plan') {
     return (
-      <EmptyState
-        icon={<MapPin className="w-8 h-8" />}
-        title="Nessuna planimetria configurata"
-        description="Carica un'immagine o un PDF della planimetria di casa per organizzare stanze, oggetti e impianti."
-        actionLabel="Carica planimetria"
-        onAction={() => setPlanModalOpen(true)}
-      />
+      <div className="space-y-6">
+        <div className="flex items-center gap-2 border-b ui-border pb-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('plan')}
+            className="px-3.5 py-2 text-sm font-medium rounded-md inline-flex items-center gap-2 ui-accent-btn"
+          >
+            <MapPin className="w-4 h-4" />
+            Planimetria
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('containers')}
+            className="px-3.5 py-2 text-sm font-medium rounded-md inline-flex items-center gap-2 ui-muted hover:text-[var(--ink)] hover:ui-surface-muted"
+          >
+            <Archive className="w-4 h-4" />
+            Contenitori e arredi
+            <span className="font-mono text-xs tabular-nums ui-subtle">{containers.length}</span>
+          </button>
+        </div>
+        <EmptyState
+          icon={<MapPin className="w-8 h-8" />}
+          title="Nessuna planimetria configurata"
+          description="Carica un'immagine o un PDF della planimetria di casa per organizzare stanze, oggetti e impianti."
+          actionLabel="Carica planimetria"
+          onAction={() => setPlanModalOpen(true)}
+        />
+      </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Section Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b ui-border pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('plan')}
+          className={`px-3.5 py-2 text-sm font-medium rounded-md inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+            activeTab === 'plan'
+              ? 'ui-accent-btn'
+              : 'ui-muted hover:text-[var(--ink)] hover:ui-surface-muted'
+          }`}
+        >
+          <MapPin className="w-4 h-4 shrink-0" />
+          <span>Planimetria</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('containers')}
+          className={`px-3.5 py-2 text-sm font-medium rounded-md inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+            activeTab === 'containers'
+              ? 'ui-accent-btn'
+              : 'ui-muted hover:text-[var(--ink)] hover:ui-surface-muted'
+          }`}
+        >
+          <Archive className="w-4 h-4 shrink-0" />
+          <span>Contenitori e arredi</span>
+          <span className={`font-mono text-xs tabular-nums ${activeTab === 'containers' ? 'text-white/70' : 'ui-subtle'}`}>
+            {containers.length}
+          </span>
+        </button>
+      </div>
+
+      {activeTab === 'containers' ? (
+        <ContainersPanel
+          db={db}
+          initialContainerId={focusedContainerId}
+          initialCreateRoomId={presetCreateRoomId}
+          onClearInitialCreate={() => setPresetCreateRoomId(null)}
+          onNavigateToInventory={onNavigateToInventory}
+          onRefresh={onRefresh}
+          onToast={onToast}
+        />
+      ) : currentPlan && (
+        <>
+          {/* Toolbar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2">
           {db.floorPlans.map((fp) => (
             <button
@@ -539,26 +659,111 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
             </div>
 
             <div className="border-t ui-border pt-4">
-              <h3 className="text-xs font-semibold ui-subtle mb-3">
-                Oggetti e collezioni ({roomLinkedItems.length})
-              </h3>
-              {roomLinkedItems.length === 0 ? (
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-semibold ui-subtle">
+                  Contenitori e arredi ({roomLinkedContainers.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetRoomId = activeRoom.id;
+                    setActiveRoomId(null);
+                    setPresetCreateRoomId(targetRoomId);
+                    setActiveTab('containers');
+                  }}
+                  className="text-xs font-medium ui-accent-text hover:underline inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  Aggiungi
+                </button>
+              </div>
+              {roomLinkedContainers.length === 0 ? (
+                <p className="text-xs ui-subtle">Nessun armadio, libreria o mensola registrata in questa stanza.</p>
+              ) : (
+                <div className="space-y-2">
+                  {roomLinkedContainers.map((cnt) => {
+                    const insideCount = db.items.filter((i) => i.storageContainerId === cnt.id).length;
+                    return (
+                      <button
+                        key={cnt.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveRoomId(null);
+                          setFocusedContainerId(cnt.id);
+                          setActiveTab('containers');
+                        }}
+                        className="w-full p-2 ui-surface-muted border ui-border rounded-lg flex items-center gap-3 text-left hover:border-[var(--accent)]/50 transition-colors"
+                      >
+                        <div className="w-11 h-11 rounded-md overflow-hidden ui-surface border ui-border shrink-0 flex items-center justify-center">
+                          {cnt.imageUrl && isSafeHref(cnt.imageUrl) ? (
+                            <img
+                              src={cnt.imageUrl}
+                              alt={cnt.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Archive className="w-4 h-4 ui-subtle" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium ui-ink truncate">{cnt.name}</p>
+                          <p className="text-xs ui-subtle truncate">
+                            {cnt.type} · {insideCount} {insideCount === 1 ? 'voce' : 'voci'}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="border-t ui-border pt-4">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-semibold ui-subtle">
+                  Oggetti per collezione ({roomLinkedItems.length})
+                </h3>
+                {roomLinkedItems.length > 0 && (
+                  <span className="text-[11px] ui-subtle">
+                    Clicca per aprire filtrato
+                  </span>
+                )}
+              </div>
+              {roomCollectionSummary.length === 0 ? (
                 <p className="text-xs ui-subtle">Nessun elemento catalogato in questa stanza.</p>
               ) : (
-                <div className="divide-y ui-divider">
-                  {roomLinkedItems.map((item) => (
-                    <div key={item.id} className="py-2.5 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium ui-ink truncate">{item.name}</p>
-                        <p className="text-xs ui-subtle truncate">
-                          {collectionNameMap.get(item.collectionId) || 'Inventario'}
-                        </p>
-                      </div>
-                      <span className="text-xs font-mono tabular-nums ui-subtle shrink-0">
-                        x{item.quantity}
-                      </span>
-                    </div>
-                  ))}
+                <div className="space-y-2">
+                  {roomCollectionSummary.map(({ collection, entries, units, unassigned }) => {
+                    if (!collection) return null;
+                    return (
+                      <button
+                        key={collection.id}
+                        type="button"
+                        onClick={() => {
+                          const targetRoomId = activeRoom.id;
+                          setActiveRoomId(null);
+                          onNavigateToInventory?.(collection.id, targetRoomId);
+                        }}
+                        className="w-full p-2.5 ui-surface-muted border ui-border rounded-lg flex items-center justify-between gap-3 text-left hover:border-[var(--accent)]/50 transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="p-1.5 rounded-md ui-accent-soft shrink-0">
+                            <CollectionIcon name={collection.icon} className="w-3.5 h-3.5" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium ui-ink truncate">{collection.name}</p>
+                            <p className="text-xs ui-subtle tabular-nums truncate">
+                              {entries} {entries === 1 ? 'voce' : 'voci'}
+                              {units !== entries ? ` · ${units} unità` : ''}
+                              {unassigned > 0 ? ` · ${unassigned} senza mobile` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 ui-subtle shrink-0" />
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -768,6 +973,8 @@ export function FloorPlanView({ db, initialRoomId, onRefresh, onToast }: FloorPl
           </div>
         </form>
       </Modal>
+        </>
+      )}
     </div>
   );
 }
