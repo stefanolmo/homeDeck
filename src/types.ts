@@ -371,6 +371,7 @@ export interface AuthStatusResponse {
   needsSetup: boolean;
   authenticated: boolean;
   user: UserPublic | null;
+  passwordResetEnabled?: boolean;
 }
 
 export interface HouseSettings {

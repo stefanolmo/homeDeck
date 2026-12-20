@@ -72,6 +72,22 @@ export default function App() {
   const [authState, setAuthState] = useState<'loading' | 'setup' | 'login' | 'authenticated'>('loading');
   const [currentUser, setCurrentUser] = useState<UserPublic | null>(null);
   const [users, setUsers] = useState<UserPublic[]>([]);
+  const [passwordResetEnabled, setPasswordResetEnabled] = useState(false);
+  const [pendingResetToken, setPendingResetToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const url = new URL(window.location.href);
+      const token = url.searchParams.get('resetToken');
+      if (token && /^[a-f0-9]{64}$/i.test(token.trim())) {
+        url.searchParams.delete('resetToken');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+        return token.trim();
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return null;
+  });
 
   const [db, setDb] = useState<DimoraDatabase | null>(null);
   const [storage, setStorage] = useState<StorageStats | null>(null);
@@ -142,8 +158,15 @@ export default function App() {
   const checkAuth = useCallback(async () => {
     try {
       const status = await api.authStatus();
+      setPasswordResetEnabled(Boolean(status.passwordResetEnabled));
       if (status.needsSetup) {
         setAuthState('setup');
+        setCurrentUser(null);
+        setLoading(false);
+        return;
+      }
+      if (pendingResetToken) {
+        setAuthState('login');
         setCurrentUser(null);
         setLoading(false);
         return;
@@ -161,7 +184,7 @@ export default function App() {
       setLoadError(err instanceof Error ? err.message : 'Impossibile contattare il server');
       setLoading(false);
     }
-  }, [refresh]);
+  }, [refresh, pendingResetToken]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -421,6 +444,9 @@ export default function App() {
       <AuthScreen
         mode={authState}
         theme={theme}
+        passwordResetEnabled={passwordResetEnabled}
+        initialResetToken={pendingResetToken}
+        onResetTokenConsumed={() => setPendingResetToken(null)}
         onToggleTheme={toggleTheme}
         onAuthenticated={handleAuthenticated}
       />

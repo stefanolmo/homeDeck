@@ -410,6 +410,10 @@ export class NotificationStore {
     return this.config;
   }
 
+  isSmtpConfigured(): boolean {
+    return Boolean(this.config.smtpHost && this.config.smtpUser && this.config.smtpPass);
+  }
+
   toPublic(): NotificationConfigPublic {
     return {
       enabled: this.config.enabled,
@@ -579,6 +583,89 @@ export class NotificationStore {
       const msg = formatSmtpError(err);
       this.recordResult('error', msg);
       throw new Error(msg);
+    }
+  }
+
+  async sendPasswordResetEmail(params: {
+    toEmail: string;
+    userName: string;
+    houseName: string;
+    resetUrl: string;
+    rawToken: string;
+    expiresMinutes: number;
+  }): Promise<void> {
+    const transporter = this.createTransporter();
+    const safeHouse = sanitizeHeaderValue(params.houseName) || 'Home Deck';
+    const safeName = sanitizeHeaderValue(params.userName) || 'utente';
+    const subject = `[${safeHouse}] Reimposta la tua password`;
+
+    const text = [
+      `Ciao ${safeName},`,
+      '',
+      `Abbiamo ricevuto una richiesta per reimpostare la password del tuo account su ${safeHouse}.`,
+      '',
+      'Apri questo link per scegliere una nuova password:',
+      params.resetUrl,
+      '',
+      'Se il link non si apre direttamente, puoi incollare questo codice nella schermata di recupero:',
+      params.rawToken,
+      '',
+      `Il link e il codice sono validi per ${params.expiresMinutes} minuti e utilizzabili una sola volta.`,
+      'Se non hai richiesto tu questa operazione, ignora pure questa email: la tua password resterà invariata.',
+      '',
+      '—',
+      'Inviato dal tuo server Home Deck.',
+    ].join('\n');
+
+    const html = `<!doctype html>
+<html lang="it">
+  <body style="margin:0;padding:24px;background:#F5F2EC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1F1B16;">
+    <div style="max-width:540px;margin:0 auto;background:#FFFFFF;border:1px solid #E4DED4;border-radius:12px;overflow:hidden;">
+      <div style="padding:18px 24px;background:#1F1B16;color:#FAF6F0;">
+        <div style="font-size:12px;opacity:0.75;letter-spacing:0.04em;text-transform:uppercase;">Home Deck</div>
+        <h1 style="margin:4px 0 0;font-size:19px;font-weight:600;">Reimposta password</h1>
+      </div>
+      <div style="padding:24px;">
+        <p style="margin:0 0 12px;font-size:14px;line-height:1.5;">
+          Ciao <strong>${escapeHtml(safeName)}</strong>,
+        </p>
+        <p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:#524A42;">
+          Abbiamo ricevuto una richiesta per reimpostare la password del tuo account su <strong>${escapeHtml(safeHouse)}</strong>. Clicca il pulsante qui sotto per crearne una nuova:
+        </p>
+        <div style="margin:0 0 22px;">
+          <a href="${escapeHtml(params.resetUrl)}" style="display:inline-block;padding:11px 20px;background:#8A5A32;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:600;border-radius:8px;">
+            Imposta nuova password
+          </a>
+        </div>
+        <p style="margin:0 0 8px;font-size:12px;color:#6B6257;line-height:1.5;">
+          Oppure incolla questo codice nella schermata di recupero della password:
+        </p>
+        <div style="margin:0 0 18px;padding:10px 12px;background:#F5F2EC;border:1px solid #E4DED4;border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;word-break:break-all;color:#1F1B16;">
+          ${escapeHtml(params.rawToken)}
+        </div>
+        <p style="margin:0 0 10px;font-size:12px;color:#6B6257;line-height:1.5;">
+          Il link è valido per <strong>${params.expiresMinutes} minuti</strong> e può essere usato una sola volta.
+        </p>
+        <p style="margin:0;font-size:12px;color:#857B70;line-height:1.5;">
+          Se non hai richiesto tu il ripristino, puoi ignorare questa email: la tua password attuale resterà invariata.
+        </p>
+        <hr style="border:none;border-top:1px solid #EAE4DA;margin:22px 0 12px;" />
+        <p style="margin:0;font-size:11px;color:#857B70;">Inviato dal tuo server Home Deck.</p>
+      </div>
+    </div>
+  </body>
+</html>`;
+
+    try {
+      await transporter.sendMail({
+        from: this.buildFromHeader(),
+        to: params.toEmail,
+        subject,
+        text,
+        html,
+      });
+    } catch (err) {
+      throw new Error(formatSmtpError(err));
     }
   }
 

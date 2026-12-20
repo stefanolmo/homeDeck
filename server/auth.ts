@@ -15,23 +15,38 @@ interface StoredSession {
   expiresAt: number;
 }
 
+interface StoredPasswordReset {
+  tokenHash: string;
+  userId: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 const SESSION_COOKIE_NAME = 'homedeck_session';
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const LOGIN_MAX_ATTEMPTS = 10;
+const RESET_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const RESET_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const RESET_MAX_REQUESTS_PER_IP = 5;
+const RESET_USER_COOLDOWN_MS = 60 * 1000; // 60 seconds
 
 export class AuthStore {
   private readonly usersPath: string;
   private readonly sessionsPath: string;
+  private readonly passwordResetsPath: string;
   private readonly dataDir: string;
   private users: StoredUser[] = [];
   private sessions: StoredSession[] = [];
+  private passwordResets: StoredPasswordReset[] = [];
   private loginAttempts = new Map<string, { count: number; resetAt: number }>();
+  private resetRequests = new Map<string, { count: number; resetAt: number }>();
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;
     this.usersPath = path.join(dataDir, 'users.json');
     this.sessionsPath = path.join(dataDir, 'sessions.json');
+    this.passwordResetsPath = path.join(dataDir, 'password-resets.json');
     this.load();
   }
 
@@ -64,7 +79,16 @@ export class AuthStore {
         this.sessions = [];
       }
     }
+    if (fs.existsSync(this.passwordResetsPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(this.passwordResetsPath, 'utf-8'));
+        this.passwordResets = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        this.passwordResets = [];
+      }
+    }
     this.pruneExpiredSessions();
+    this.pruneExpiredPasswordResets();
   }
 
   private pruneExpiredSessions(): void {
@@ -76,12 +100,27 @@ export class AuthStore {
     }
   }
 
+  private pruneExpiredPasswordResets(): void {
+    const now = Date.now();
+    const before = this.passwordResets.length;
+    this.passwordResets = this.passwordResets.filter(
+      (r) => r.expiresAt > now && this.users.some((u) => u.id === r.userId),
+    );
+    if (this.passwordResets.length !== before) {
+      this.writeAtomic(this.passwordResetsPath, this.passwordResets);
+    }
+  }
+
   private saveUsers(): void {
     this.writeAtomic(this.usersPath, this.users);
   }
 
   private saveSessions(): void {
     this.writeAtomic(this.sessionsPath, this.sessions);
+  }
+
+  private savePasswordResets(): void {
+    this.writeAtomic(this.passwordResetsPath, this.passwordResets);
   }
 
   hashPassword(password: string): string {
@@ -183,8 +222,9 @@ export class AuthStore {
     }
     if (updates.password !== undefined) {
       current.passwordHash = this.hashPassword(updates.password);
-      // Invalidate existing sessions for this user when password changes
+      // Invalidate existing sessions and any pending reset tokens when password changes
       this.revokeUserSessions(id);
+      this.revokeUserPasswordResets(id);
     }
     this.users[idx] = current;
     this.saveUsers();
@@ -199,8 +239,10 @@ export class AuthStore {
     }
     this.users = this.users.filter((u) => u.id !== id);
     this.sessions = this.sessions.filter((s) => s.userId !== id);
+    this.passwordResets = this.passwordResets.filter((r) => r.userId !== id);
     this.saveUsers();
     this.saveSessions();
+    this.savePasswordResets();
   }
 
   createSession(userId: string): string {
@@ -263,6 +305,76 @@ export class AuthStore {
 
   clearLoginFailures(ipKey: string): void {
     this.loginAttempts.delete(ipKey);
+  }
+
+  // Password reset token management (SHA-256 hashed, single-use, 30m TTL)
+  getPasswordResetTtlMinutes(): number {
+    return Math.round(RESET_TTL_MS / 60_000);
+  }
+
+  canRequestResetForUser(userId: string): boolean {
+    const now = Date.now();
+    const recent = this.passwordResets.find(
+      (r) => r.userId === userId && r.expiresAt > now && now - r.createdAt < RESET_USER_COOLDOWN_MS,
+    );
+    return !recent;
+  }
+
+  createPasswordResetToken(userId: string): string {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const now = Date.now();
+    // Invalidate any previous reset tokens for this user
+    this.passwordResets = this.passwordResets.filter((r) => r.userId !== userId && r.expiresAt > now);
+    this.passwordResets.push({
+      tokenHash: this.hashToken(rawToken),
+      userId,
+      createdAt: now,
+      expiresAt: now + RESET_TTL_MS,
+    });
+    this.savePasswordResets();
+    return rawToken;
+  }
+
+  revokeUserPasswordResets(userId: string): void {
+    const before = this.passwordResets.length;
+    this.passwordResets = this.passwordResets.filter((r) => r.userId !== userId);
+    if (this.passwordResets.length !== before) {
+      this.savePasswordResets();
+    }
+  }
+
+  consumePasswordResetToken(rawToken: string): StoredUser | null {
+    if (!rawToken || !/^[a-f0-9]{64}$/i.test(rawToken)) return null;
+    const targetHash = Buffer.from(this.hashToken(rawToken.toLowerCase()), 'hex');
+    const now = Date.now();
+    this.pruneExpiredPasswordResets();
+    const matched = this.passwordResets.find((r) => {
+      const candidate = Buffer.from(r.tokenHash, 'hex');
+      if (candidate.length !== targetHash.length) return false;
+      return crypto.timingSafeEqual(candidate, targetHash);
+    });
+    if (!matched || matched.expiresAt <= now) return null;
+    // Consume immediately (single-use) and invalidate any other reset token for this user
+    this.passwordResets = this.passwordResets.filter((r) => r.userId !== matched.userId);
+    this.savePasswordResets();
+    return this.findById(matched.userId) || null;
+  }
+
+  isPasswordResetRateLimited(ipKey: string): boolean {
+    const now = Date.now();
+    const rec = this.resetRequests.get(ipKey);
+    if (!rec || rec.resetAt <= now) return false;
+    return rec.count >= RESET_MAX_REQUESTS_PER_IP;
+  }
+
+  recordPasswordResetRequest(ipKey: string): void {
+    const now = Date.now();
+    const rec = this.resetRequests.get(ipKey);
+    if (!rec || rec.resetAt <= now) {
+      this.resetRequests.set(ipKey, { count: 1, resetAt: now + RESET_WINDOW_MS });
+      return;
+    }
+    rec.count += 1;
   }
 }
 

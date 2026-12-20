@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, Moon, ShieldCheck, Sun } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Lock, Mail, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { api } from '../lib/api';
 import type { UserPublic } from '../types';
 import { HomeDeckLogo } from './ui/HomeDeckLogo';
@@ -7,25 +7,68 @@ import { HomeDeckLogo } from './ui/HomeDeckLogo';
 interface AuthScreenProps {
   mode: 'setup' | 'login';
   theme: 'light' | 'dark';
+  passwordResetEnabled?: boolean;
+  initialResetToken?: string | null;
+  onResetTokenConsumed?: () => void;
   onToggleTheme: () => void;
   onAuthenticated: (user: UserPublic) => void;
 }
 
-export function AuthScreen({ mode, theme, onToggleTheme, onAuthenticated }: AuthScreenProps) {
+type AuthView = 'login' | 'setup' | 'forgot' | 'reset';
+
+export function AuthScreen({
+  mode,
+  theme,
+  passwordResetEnabled = false,
+  initialResetToken = null,
+  onResetTokenConsumed,
+  onToggleTheme,
+  onAuthenticated,
+}: AuthScreenProps) {
+  const [view, setView] = useState<AuthView>(() => {
+    if (mode === 'setup') return 'setup';
+    if (initialResetToken) return 'reset';
+    return 'login';
+  });
   const [name, setName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetToken, setResetToken] = useState(initialResetToken || '');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode === 'setup') {
+      setView('setup');
+    } else if (initialResetToken) {
+      setResetToken(initialResetToken);
+      setView('reset');
+      setError(null);
+      setNotice(null);
+    }
+  }, [mode, initialResetToken]);
+
+  const switchView = (next: AuthView) => {
+    setView(next);
+    setError(null);
+    setNotice(null);
+    setPassword('');
+    setConfirmPassword('');
+    if (next !== 'reset' && initialResetToken) {
+      onResetTokenConsumed?.();
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
 
-    if (mode === 'setup') {
+    if (view === 'setup' || view === 'reset') {
       if (password.length < 8) {
         setError('La password deve avere almeno 8 caratteri.');
         return;
@@ -36,9 +79,17 @@ export function AuthScreen({ mode, theme, onToggleTheme, onAuthenticated }: Auth
       }
     }
 
+    if (view === 'reset') {
+      const cleanedToken = resetToken.trim();
+      if (!/^[a-f0-9]{64}$/i.test(cleanedToken)) {
+        setError('Il codice di reset non sembra valido. Controlla di averlo incollato per intero.');
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
-      if (mode === 'setup') {
+      if (view === 'setup') {
         const res = await api.authSetup({
           name: name.trim(),
           lastName: lastName.trim() || undefined,
@@ -46,12 +97,26 @@ export function AuthScreen({ mode, theme, onToggleTheme, onAuthenticated }: Auth
           password,
         });
         onAuthenticated(res.user);
-      } else {
+      } else if (view === 'login') {
         const res = await api.authLogin({
           email: email.trim(),
           password,
         });
         onAuthenticated(res.user);
+      } else if (view === 'forgot') {
+        const res = await api.authForgotPassword({ email: email.trim() });
+        setNotice(res.message);
+      } else if (view === 'reset') {
+        const res = await api.authResetPassword({
+          token: resetToken.trim(),
+          newPassword: password,
+        });
+        setResetToken('');
+        onResetTokenConsumed?.();
+        setPassword('');
+        setConfirmPassword('');
+        setView('login');
+        setNotice(res.message);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Operazione non riuscita');
@@ -59,6 +124,55 @@ export function AuthScreen({ mode, theme, onToggleTheme, onAuthenticated }: Auth
       setSubmitting(false);
     }
   };
+
+  const heading = (() => {
+    if (view === 'setup') {
+      return {
+        badgeIcon: <ShieldCheck className="w-3.5 h-3.5" />,
+        badge: 'Configurazione iniziale',
+        title: 'Crea il primo account amministratore',
+        subtitle:
+          'Questo account sarà l’amministratore e il primo intestatario della casa. Potrai aggiungere altri utenti in Impostazioni.',
+      };
+    }
+    if (view === 'forgot') {
+      return {
+        badgeIcon: <Mail className="w-3.5 h-3.5" />,
+        badge: 'Recupero accesso',
+        title: 'Password dimenticata',
+        subtitle:
+          'Inserisci l’email del tuo account: se esiste, ti invieremo un link e un codice monouso validi 30 minuti.',
+      };
+    }
+    if (view === 'reset') {
+      return {
+        badgeIcon: <KeyRound className="w-3.5 h-3.5" />,
+        badge: 'Nuova password',
+        title: 'Reimposta la password',
+        subtitle:
+          'Scegli una nuova password di almeno 8 caratteri. Tutte le sessioni precedenti verranno disconnesse.',
+      };
+    }
+    return {
+      badgeIcon: <Lock className="w-3.5 h-3.5" />,
+      badge: 'Area riservata',
+      title: 'Accedi a Home Deck',
+      subtitle: 'Inserisci le tue credenziali per gestire la casa.',
+    };
+  })();
+
+  const submitLabel = (() => {
+    if (submitting) {
+      if (view === 'setup') return 'Creazione account...';
+      if (view === 'forgot') return 'Invio richiesta...';
+      if (view === 'reset') return 'Aggiornamento password...';
+      return 'Accesso in corso...';
+    }
+    if (view === 'setup') return 'Crea account e accedi';
+    if (view === 'forgot') return 'Invia link di recupero';
+    if (view === 'reset') return 'Salva nuova password';
+    return 'Accedi';
+  })();
 
   return (
     <div className="min-h-screen ui-canvas flex items-center justify-center p-4 sm:p-8 relative">
@@ -110,30 +224,24 @@ export function AuthScreen({ mode, theme, onToggleTheme, onAuthenticated }: Auth
 
           <div className="space-y-1.5 mb-6">
             <div className="inline-flex items-center gap-1.5 text-xs font-medium ui-accent-text">
-              {mode === 'setup' ? (
-                <>
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Configurazione iniziale</span>
-                </>
-              ) : (
-                <>
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Area riservata</span>
-                </>
-              )}
+              {heading.badgeIcon}
+              <span>{heading.badge}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-medium ui-ink font-[var(--font-display)]">
-              {mode === 'setup' ? 'Crea il primo account amministratore' : 'Accedi a Home Deck'}
+              {heading.title}
             </h1>
-            <p className="text-sm ui-subtle leading-relaxed">
-              {mode === 'setup'
-                ? 'Questo account sarà l’amministratore e il primo intestatario della casa. Potrai aggiungere altri utenti in Impostazioni.'
-                : 'Inserisci le tue credenziali per gestire la casa.'}
-            </p>
+            <p className="text-sm ui-subtle leading-relaxed">{heading.subtitle}</p>
           </div>
 
+          {view === 'forgot' && !passwordResetEnabled && (
+            <div className="mb-4 px-3.5 py-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs ui-ink leading-relaxed">
+              L’invio email non è ancora configurato su questo server. Un amministratore può attivare Gmail/SMTP in{' '}
+              <span className="font-medium">Impostazioni → Notifiche email</span> oppure reimpostare la password direttamente dalla gestione utenti.
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === 'setup' && (
+            {view === 'setup' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium ui-muted mb-1">Nome *</label>
@@ -161,47 +269,80 @@ export function AuthScreen({ mode, theme, onToggleTheme, onAuthenticated }: Auth
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium ui-muted mb-1">Email *</label>
-              <input
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="nome@esempio.it"
-                className="w-full px-3.5 py-2.5 text-sm border ui-border rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium ui-muted mb-1">
-                Password *{mode === 'setup' ? ' (almeno 8 caratteri)' : ''}
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  minLength={mode === 'setup' ? 8 : 1}
-                  autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-3.5 pr-10 py-2.5 text-sm border ui-border rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Nascondi password' : 'Mostra password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 ui-subtle hover:ui-ink"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            {mode === 'setup' && (
+            {(view === 'setup' || view === 'login' || view === 'forgot') && (
               <div>
-                <label className="block text-xs font-medium ui-muted mb-1">Conferma password *</label>
+                <label className="block text-xs font-medium ui-muted mb-1">Email *</label>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="nome@esempio.it"
+                  className="w-full px-3.5 py-2.5 text-sm border ui-border rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
+                />
+              </div>
+            )}
+
+            {view === 'reset' && !initialResetToken && (
+              <div>
+                <label className="block text-xs font-medium ui-muted mb-1">Codice di reset *</label>
+                <input
+                  type="text"
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={resetToken}
+                  onChange={(e) => setResetToken(e.target.value)}
+                  placeholder="Incolla il codice ricevuto via email"
+                  className="w-full px-3.5 py-2.5 text-xs font-mono border ui-border rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
+                />
+              </div>
+            )}
+
+            {(view === 'setup' || view === 'login' || view === 'reset') && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium ui-muted">
+                    {view === 'reset' ? 'Nuova password * (almeno 8 caratteri)' : `Password *${view === 'setup' ? ' (almeno 8 caratteri)' : ''}`}
+                  </label>
+                  {view === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => switchView('forgot')}
+                      className="text-xs font-medium ui-accent-text hover:underline"
+                    >
+                      Password dimenticata?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={view === 'setup' || view === 'reset' ? 8 : 1}
+                    autoComplete={view === 'login' ? 'current-password' : 'new-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full pl-3.5 pr-10 py-2.5 text-sm border ui-border rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Nascondi password' : 'Mostra password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 ui-subtle hover:ui-ink"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(view === 'setup' || view === 'reset') && (
+              <div>
+                <label className="block text-xs font-medium ui-muted mb-1">
+                  {view === 'reset' ? 'Conferma nuova password *' : 'Conferma password *'}
+                </label>
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
@@ -214,6 +355,16 @@ export function AuthScreen({ mode, theme, onToggleTheme, onAuthenticated }: Auth
               </div>
             )}
 
+            {notice && (
+              <div
+                role="status"
+                className="px-3.5 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs ui-ink flex items-start gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span className="leading-relaxed">{notice}</span>
+              </div>
+            )}
+
             {error && (
               <div role="alert" className="px-3.5 py-2.5 rounded-lg bg-red-500/10 border border-red-500/25 text-xs ui-danger">
                 {error}
@@ -222,17 +373,33 @@ export function AuthScreen({ mode, theme, onToggleTheme, onAuthenticated }: Auth
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (view === 'forgot' && !passwordResetEnabled)}
               className="w-full py-2.5 px-4 text-sm font-medium ui-accent-btn rounded-lg transition-opacity disabled:opacity-60"
             >
-              {submitting
-                ? mode === 'setup'
-                  ? 'Creazione account...'
-                  : 'Accesso in corso...'
-                : mode === 'setup'
-                  ? 'Crea account e accedi'
-                  : 'Accedi'}
+              {submitLabel}
             </button>
+
+            {(view === 'forgot' || view === 'reset') && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => switchView('login')}
+                  className="inline-flex items-center gap-1 ui-muted hover:ui-ink font-medium"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Torna al login</span>
+                </button>
+                {view === 'forgot' && (
+                  <button
+                    type="button"
+                    onClick={() => switchView('reset')}
+                    className="ui-accent-text hover:underline font-medium"
+                  >
+                    Ho già un codice di reset
+                  </button>
+                )}
+              </div>
+            )}
           </form>
         </div>
       </div>

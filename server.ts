@@ -335,6 +335,15 @@ const authLoginSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
+const authForgotPasswordSchema = z.object({
+  email: z.string().email().max(160),
+});
+
+const authResetPasswordSchema = z.object({
+  token: z.string().trim().regex(/^[a-f0-9]{64}$/i, 'Codice di reset non valido'),
+  newPassword: z.string().min(8).max(128),
+});
+
 const userCreateSchema = z.object({
   name: z.string().min(1).max(100),
   lastName: z.string().max(100).optional(),
@@ -672,6 +681,32 @@ async function startServer() {
     });
   });
 
+  // Build a safe public base URL for password reset links (prevents Origin / Host injection)
+  function resolveSafeBaseUrl(req: Request): string {
+    const envUrl = String(process.env.APP_URL || '').trim();
+    if (envUrl && envUrl !== 'MY_APP_URL') {
+      try {
+        const parsed = new URL(envUrl);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          return parsed.origin;
+        }
+      } catch {
+        // fallback below
+      }
+    }
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const validHost = /^(\[[a-f0-9:]+\]|[a-z0-9.-]+)(:\d{1,5})?$/.test(rawHost);
+    const protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    const proto = protoHeader === 'https' || req.secure ? 'https' : 'http';
+    if (validHost) {
+      return `${proto}://${rawHost}`;
+    }
+    return `http://localhost:${PORT}`;
+  }
+
   // Public Auth Status & First-Run Setup / Login / Logout
   app.get('/api/auth/status', (req, res) => {
     const needsSetup = authStore.needsSetup();
@@ -681,6 +716,7 @@ async function startServer() {
       needsSetup,
       authenticated: Boolean(user),
       user: user ? authStore.toPublic(user) : null,
+      passwordResetEnabled: notificationStore.isSmtpConfigured(),
     });
   });
 
@@ -745,6 +781,99 @@ async function startServer() {
     }
     clearAuthCookie(req, res);
     res.json({ ok: true });
+  });
+
+  app.post('/api/auth/forgot-password', (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (authStore.isPasswordResetRateLimited(ipKey)) {
+      res.status(429).json({
+        error: 'Troppe richieste ravvicinate. Riprova tra qualche minuto.',
+      });
+      return;
+    }
+    if (!notificationStore.isSmtpConfigured()) {
+      res.status(503).json({
+        error: 'Invio email non configurato. Chiedi a un amministratore di impostare le notifiche SMTP o reimpostare la password dalle Impostazioni.',
+      });
+      return;
+    }
+    const parsed = authForgotPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Inserisci un indirizzo email valido.' });
+      return;
+    }
+
+    authStore.recordPasswordResetRequest(ipKey);
+    const genericMessage =
+      'Se l’indirizzo email è associato a un account, riceverai a breve un’email con il link e il codice per reimpostare la password.';
+
+    const user = authStore.findByEmail(parsed.data.email);
+    if (user && authStore.canRequestResetForUser(user.id)) {
+      const rawToken = authStore.createPasswordResetToken(user.id);
+      const baseUrl = resolveSafeBaseUrl(req);
+      const resetUrl = `${baseUrl}/?resetToken=${encodeURIComponent(rawToken)}`;
+      const expiresMinutes = authStore.getPasswordResetTtlMinutes();
+      const houseName = db.settings.houseName || 'Home Deck';
+      const userName = formatUserFullName(user) || user.name;
+
+      void notificationStore
+        .sendPasswordResetEmail({
+          toEmail: user.email,
+          userName,
+          houseName,
+          resetUrl,
+          rawToken,
+          expiresMinutes,
+        })
+        .catch((err) => {
+          // Never log the raw token or reset URL
+          console.error(
+            'Home Deck password reset email error:',
+            err instanceof Error ? err.message : 'SMTP error',
+          );
+        });
+    }
+
+    res.json({ ok: true, message: genericMessage });
+  });
+
+  app.post('/api/auth/reset-password', (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (authStore.isRateLimited(ipKey)) {
+      res.status(429).json({
+        error: 'Troppi tentativi falliti. Riprova tra qualche minuto.',
+      });
+      return;
+    }
+    const parsed = authResetPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      authStore.recordLoginFailure(ipKey);
+      res.status(400).json({
+        error: 'Inserisci un codice di reset valido e una nuova password di almeno 8 caratteri.',
+      });
+      return;
+    }
+    const user = authStore.consumePasswordResetToken(parsed.data.token);
+    if (!user) {
+      authStore.recordLoginFailure(ipKey);
+      res.status(400).json({
+        error: 'Link o codice di reset non valido o scaduto. Richiedine uno nuovo.',
+      });
+      return;
+    }
+    try {
+      authStore.updateUser(user.id, { password: parsed.data.newPassword });
+      authStore.clearLoginFailures(ipKey);
+      clearAuthCookie(req, res);
+      res.json({
+        ok: true,
+        message: 'Password aggiornata con successo. Ora puoi accedere con la nuova password.',
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Errore durante l’aggiornamento della password.',
+      });
+    }
   });
 
   // Require authenticated session for every remaining /api/* route

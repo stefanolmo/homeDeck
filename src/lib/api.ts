@@ -105,6 +105,18 @@ export const api = {
       setAuthToken(null);
     }
   },
+  authForgotPassword: (payload: { email: string }) =>
+    request<{ ok: boolean; message: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      skipAuthRedirect: true,
+    }),
+  authResetPassword: (payload: { token: string; newPassword: string }) =>
+    request<{ ok: boolean; message: string }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      skipAuthRedirect: true,
+    }),
   updateMyProfile: (payload: { name: string; lastName?: string }) =>
     request<{ user: UserPublic }>('/api/auth/profile', { method: 'PUT', body: JSON.stringify(payload) }),
   changeMyPassword: (payload: { currentPassword: string; newPassword: string }) =>
