@@ -745,5 +745,6 @@ export function createSeedDatabase(): DimoraDatabase {
     ],
     vehicles: [],
     systems: [],
+    contracts: [],
   };
 }

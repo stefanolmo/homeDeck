@@ -71,6 +71,9 @@ export function FloorPlanView({
   const [roomModalOpen, setRoomModalOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
   const [planModalOpen, setPlanModalOpen] = useState(false);
+  const [deletePlanTarget, setDeletePlanTarget] = useState<FloorPlan | null>(null);
+  const [moveRoomsTargetId, setMoveRoomsTargetId] = useState<string>('');
+  const [deletingPlan, setDeletingPlan] = useState(false);
   const [uploading, setUploading] = useState(false);
 
   // Room form state
@@ -221,6 +224,42 @@ export function FloorPlanView({
     }
   };
 
+  const openDeletePlanModal = (plan: FloorPlan) => {
+    const others = db.floorPlans.filter((p) => p.id !== plan.id);
+    setDeletePlanTarget(plan);
+    setMoveRoomsTargetId(others[0]?.id || '');
+  };
+
+  const handleConfirmDeletePlan = async () => {
+    if (!deletePlanTarget) return;
+    setDeletingPlan(true);
+    try {
+      const targetRooms = db.rooms.filter((r) => r.floorPlanId === deletePlanTarget.id);
+      const reassignTo = targetRooms.length > 0 && moveRoomsTargetId ? moveRoomsTargetId : undefined;
+      await api.deleteFloorPlan(deletePlanTarget.id, reassignTo);
+      const remaining = db.floorPlans.filter((p) => p.id !== deletePlanTarget.id);
+      if (selectedPlanId === deletePlanTarget.id) {
+        setSelectedPlanId(reassignTo || remaining[0]?.id || '');
+      }
+      if (!reassignTo && activeRoomId && targetRooms.some((r) => r.id === activeRoomId)) {
+        setActiveRoomId(null);
+      }
+      setPlacingRoomId(null);
+      const deletedName = deletePlanTarget.name;
+      setDeletePlanTarget(null);
+      await onRefresh();
+      onToast(
+        reassignTo
+          ? `Planimetria "${deletedName}" eliminata (stanze spostate)`
+          : `Planimetria "${deletedName}" eliminata`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Errore eliminazione planimetria', 'err');
+    } finally {
+      setDeletingPlan(false);
+    }
+  };
+
   const containers = db.storageContainers || [];
   const containerMap = new Map(containers.map((c) => [c.id, c]));
   const roomLinkedContainers = activeRoom ? containers.filter((c) => c.roomId === activeRoom.id) : [];
@@ -276,6 +315,75 @@ export function FloorPlanView({
           actionLabel="Carica planimetria"
           onAction={() => setPlanModalOpen(true)}
         />
+        <Modal
+          open={planModalOpen}
+          onClose={() => setPlanModalOpen(false)}
+          title="Carica nuova planimetria"
+          subtitle="Supporta PNG, JPG, WebP o PDF (max 25 MB). Salvata nel volume persistente /data."
+          width="md"
+        >
+          <form onSubmit={handleCreateFloorPlan} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium ui-muted mb-1">Nome planimetria *</label>
+                <input
+                  type="text"
+                  required
+                  value={planForm.name}
+                  onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
+                  placeholder="es. Piano Terra"
+                  className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium ui-muted mb-1">Piano *</label>
+                <input
+                  type="text"
+                  required
+                  value={planForm.level}
+                  onChange={(e) => setPlanForm({ ...planForm, level: e.target.value })}
+                  placeholder="es. Piano 0"
+                  className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium ui-muted mb-1">File planimetria *</label>
+              <input
+                type="file"
+                required
+                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+                onChange={(e) => setPlanFile(e.target.files?.[0] || null)}
+                className="w-full text-sm ui-muted file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-[var(--accent-soft)] file:text-[var(--accent-ink)] hover:file:opacity-90"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium ui-muted mb-1">Note</label>
+              <textarea
+                rows={2}
+                value={planForm.notes}
+                onChange={(e) => setPlanForm({ ...planForm, notes: e.target.value })}
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPlanModalOpen(false)}
+                className="px-4 py-2 text-sm font-medium ui-muted ui-row-hover rounded-md"
+              >
+                Annulla
+              </button>
+              <button
+                type="submit"
+                disabled={uploading}
+                className="px-4 py-2 text-sm font-medium ui-accent-btn rounded-md disabled:opacity-60"
+              >
+                {uploading ? 'Caricamento...' : 'Carica planimetria'}
+              </button>
+            </div>
+          </form>
+        </Modal>
       </div>
     );
   }
@@ -419,6 +527,15 @@ export function FloorPlanView({
                 className="px-2.5 py-1.5 text-xs font-medium ui-muted hover:text-[var(--ink)] ui-row-hover rounded-md transition-colors whitespace-nowrap shrink-0"
               >
                 Sostituisci file
+              </button>
+              <button
+                type="button"
+                onClick={() => openDeletePlanModal(currentPlan)}
+                aria-label={`Elimina planimetria ${currentPlan.name}`}
+                title="Elimina planimetria"
+                className="p-1.5 ui-subtle hover:text-[var(--status-danger)] hover:bg-red-500/10 rounded-md transition-colors shrink-0"
+              >
+                <Trash2 className="w-4 h-4" />
               </button>
               <button
                 type="button"
@@ -972,6 +1089,94 @@ export function FloorPlanView({
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Floor Plan Confirmation Modal */}
+      <Modal
+        open={Boolean(deletePlanTarget)}
+        onClose={() => {
+          if (!deletingPlan) setDeletePlanTarget(null);
+        }}
+        title="Elimina planimetria"
+        subtitle={
+          deletePlanTarget
+            ? `Stai per eliminare “${deletePlanTarget.name} · ${deletePlanTarget.level}”.`
+            : undefined
+        }
+        width="md"
+      >
+        {deletePlanTarget && (() => {
+          const linkedRooms = db.rooms.filter((r) => r.floorPlanId === deletePlanTarget.id);
+          const otherPlans = db.floorPlans.filter((p) => p.id !== deletePlanTarget.id);
+          return (
+            <div className="space-y-4">
+              {linkedRooms.length === 0 ? (
+                <p className="text-sm ui-muted">
+                  Nessuna stanza è collegata a questa planimetria. Il file verrà rimosso se non utilizzato altrove.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 text-sm text-amber-800 dark:text-amber-200">
+                    Questa planimetria ha{' '}
+                    <span className="font-semibold">
+                      {linkedRooms.length} {linkedRooms.length === 1 ? 'stanza collegata' : 'stanze collegate'}
+                    </span>
+                    .
+                  </div>
+
+                  {otherPlans.length > 0 ? (
+                    <div className="space-y-2">
+                      <label className="block text-xs font-medium ui-muted">
+                        Cosa vuoi fare con le stanze collegate?
+                      </label>
+                      <select
+                        value={moveRoomsTargetId}
+                        onChange={(e) => setMoveRoomsTargetId(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)]"
+                      >
+                        {otherPlans.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            Sposta in “{p.name} · {p.level}” (mantiene oggetti e dati)
+                          </option>
+                        ))}
+                        <option value="">Elimina anche le stanze collegate</option>
+                      </select>
+                      {!moveRoomsTargetId && (
+                        <p className="text-xs ui-danger">
+                          Le stanze verranno eliminate e scollegate da oggetti, contenitori, garanzie, impianti e documenti.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs ui-danger">
+                      Eliminando l’ultima planimetria verranno eliminate anche le stanze collegate (oggetti, contenitori, garanzie, impianti e documenti verranno solo scollegati dalla stanza, senza essere cancellati).
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t ui-border">
+                <button
+                  type="button"
+                  disabled={deletingPlan}
+                  onClick={() => setDeletePlanTarget(null)}
+                  className="px-4 py-2 text-sm font-medium ui-muted ui-row-hover rounded-md"
+                >
+                  Annulla
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingPlan}
+                  onClick={handleConfirmDeletePlan}
+                  className="px-4 py-2 text-sm font-medium bg-[#9E2A2B] hover:bg-[#822223] text-white rounded-md disabled:opacity-60 inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {deletingPlan ? 'Eliminazione...' : 'Elimina planimetria'}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
         </>
       )}

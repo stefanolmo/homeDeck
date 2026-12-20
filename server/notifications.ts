@@ -27,6 +27,8 @@ export interface StoredNotificationConfig {
   warrantyDaysAhead: number;
   includeVehicles?: boolean;
   vehicleDaysAhead?: number;
+  includeContracts?: boolean;
+  contractDaysAhead?: number;
   lastDigestDate?: string; // YYYY-MM-DD
   lastSentAt?: string;
   lastSentStatus?: 'ok' | 'error';
@@ -50,6 +52,8 @@ const DEFAULT_CONFIG: StoredNotificationConfig = {
   warrantyDaysAhead: 45,
   includeVehicles: true,
   vehicleDaysAhead: 30,
+  includeContracts: true,
+  contractDaysAhead: 30,
 };
 
 function escapeHtml(value: string): string {
@@ -106,6 +110,14 @@ export interface DigestDetails {
     dueDate: string;
     daysLeft: number;
   }>;
+  contractAlerts: Array<{
+    name: string;
+    provider: string;
+    category: string;
+    kind: string;
+    dueDate: string;
+    daysLeft: number;
+  }>;
 }
 
 export function buildDigestDetails(
@@ -118,6 +130,8 @@ export function buildDigestDetails(
     | 'warrantyDaysAhead'
     | 'includeVehicles'
     | 'vehicleDaysAhead'
+    | 'includeContracts'
+    | 'contractDaysAhead'
   >,
   now = new Date(),
 ): DigestDetails {
@@ -126,6 +140,7 @@ export function buildDigestDetails(
   const upcomingTasks: Array<{ task: MaintenanceTask; daysLeft: number }> = [];
   const expiringAssets: Array<{ asset: AssetWarranty; expiryDate: string; daysLeft: number }> = [];
   const vehicleAlerts: DigestDetails['vehicleAlerts'] = [];
+  const contractAlerts: DigestDetails['contractAlerts'] = [];
 
   if (config.includeMaintenance) {
     for (const task of db.maintenanceTasks) {
@@ -175,20 +190,63 @@ export function buildDigestDetails(
     vehicleAlerts.sort((a, b) => a.daysLeft - b.daysLeft);
   }
 
+  if (config.includeContracts !== false) {
+    const ahead = config.contractDaysAhead ?? 30;
+    for (const c of db.contracts || []) {
+      if (c.status !== 'attivo') continue;
+      if (c.nextDueDate && /^\d{4}-\d{2}-\d{2}/.test(c.nextDueDate)) {
+        const dueStr = c.nextDueDate.slice(0, 10);
+        const daysLeft = daysBetweenISO(today, dueStr);
+        if (daysLeft <= ahead) {
+          contractAlerts.push({
+            name: c.name,
+            provider: c.provider,
+            category: c.category,
+            kind: 'Scadenza pagamento',
+            dueDate: dueStr,
+            daysLeft,
+          });
+        }
+      }
+      if (c.renewalDate && /^\d{4}-\d{2}-\d{2}/.test(c.renewalDate)) {
+        const renStr = c.renewalDate.slice(0, 10);
+        const renDaysLeft = daysBetweenISO(today, renStr);
+        const noticeOffset = c.noticeDays && c.noticeDays > 0 ? c.noticeDays : 0;
+        if (renDaysLeft >= -7 && renDaysLeft <= Math.max(ahead, noticeOffset)) {
+          contractAlerts.push({
+            name: c.name,
+            provider: c.provider,
+            category: c.category,
+            kind: noticeOffset > 0 ? `Rinnovo (preavviso ${noticeOffset} gg)` : 'Rinnovo / fine vincolo',
+            dueDate: renStr,
+            daysLeft: renDaysLeft,
+          });
+        }
+      }
+    }
+    contractAlerts.sort((a, b) => a.daysLeft - b.daysLeft);
+  }
+
   const totalItems =
-    overdueTasks.length + upcomingTasks.length + expiringAssets.length + vehicleAlerts.length;
+    overdueTasks.length +
+    upcomingTasks.length +
+    expiringAssets.length +
+    vehicleAlerts.length +
+    contractAlerts.length;
   return {
     summary: {
       overdueMaintenanceCount: overdueTasks.length,
       upcomingMaintenanceCount: upcomingTasks.length,
       expiringWarrantiesCount: expiringAssets.length,
       expiringVehiclesCount: vehicleAlerts.length,
+      expiringContractsCount: contractAlerts.length,
       totalItems,
     },
     overdueTasks,
     upcomingTasks,
     expiringAssets,
     vehicleAlerts,
+    contractAlerts,
   };
 }
 
@@ -262,6 +320,20 @@ function formatDigestEmails(
     textLines.push('');
     sectionsHtml.push(
       `<h2 style="font-size:14px;color:#1F1B16;margin:18px 0 8px;">Scadenze automobili (${digest.vehicleAlerts.length})</h2><ul style="margin:0;padding-left:18px;">${items.join('')}</ul>`,
+    );
+  }
+
+  if (digest.contractAlerts.length > 0) {
+    textLines.push('CONTRATTI, UTENZE E TASSE');
+    const items = digest.contractAlerts.map((c) => {
+      const label = `${c.name} — ${c.provider}`;
+      const color = c.daysLeft < 0 ? '#9E2A2B' : '#6B6257';
+      textLines.push(`- ${label}: ${c.kind} (${formatDateIT(c.dueDate)} · ${renderDaysLabel(c.daysLeft)})`);
+      return `<li style="margin:6px 0;color:#1F1B16;"><strong>${escapeHtml(label)}</strong><br/><span style="color:${color};font-size:12px;">${escapeHtml(c.kind)} · ${escapeHtml(formatDateIT(c.dueDate))} · ${escapeHtml(renderDaysLabel(c.daysLeft))}</span></li>`;
+    });
+    textLines.push('');
+    sectionsHtml.push(
+      `<h2 style="font-size:14px;color:#1F1B16;margin:18px 0 8px;">Contratti, utenze e tasse (${digest.contractAlerts.length})</h2><ul style="margin:0;padding-left:18px;">${items.join('')}</ul>`,
     );
   }
 
@@ -348,6 +420,8 @@ export class NotificationStore {
       warrantyDaysAhead: this.config.warrantyDaysAhead,
       includeVehicles: this.config.includeVehicles !== false,
       vehicleDaysAhead: this.config.vehicleDaysAhead ?? 30,
+      includeContracts: this.config.includeContracts !== false,
+      contractDaysAhead: this.config.contractDaysAhead ?? 30,
       lastDigestDate: this.config.lastDigestDate,
       lastSentAt: this.config.lastSentAt,
       lastSentStatus: this.config.lastSentStatus,
@@ -373,6 +447,8 @@ export class NotificationStore {
     warrantyDaysAhead?: number;
     includeVehicles?: boolean;
     vehicleDaysAhead?: number;
+    includeContracts?: boolean;
+    contractDaysAhead?: number;
   }): StoredNotificationConfig {
     const next: StoredNotificationConfig = {
       ...this.config,
@@ -395,6 +471,8 @@ export class NotificationStore {
       warrantyDaysAhead: patch.warrantyDaysAhead ?? this.config.warrantyDaysAhead,
       includeVehicles: patch.includeVehicles ?? this.config.includeVehicles ?? true,
       vehicleDaysAhead: patch.vehicleDaysAhead ?? this.config.vehicleDaysAhead ?? 30,
+      includeContracts: patch.includeContracts ?? this.config.includeContracts ?? true,
+      contractDaysAhead: patch.contractDaysAhead ?? this.config.contractDaysAhead ?? 30,
     };
 
     if (patch.clearPassword) {

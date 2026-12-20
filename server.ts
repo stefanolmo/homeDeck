@@ -47,6 +47,8 @@ const notificationInputSchema = z.object({
   warrantyDaysAhead: z.number().int().min(1).max(365).optional(),
   includeVehicles: z.boolean().optional(),
   vehicleDaysAhead: z.number().int().min(1).max(365).optional(),
+  includeContracts: z.boolean().optional(),
+  contractDaysAhead: z.number().int().min(1).max(365).optional(),
 });
 
 interface AuthenticatedRequest extends Request {
@@ -111,6 +113,9 @@ function loadDatabase(): DimoraDatabase {
   }
   if (!Array.isArray(parsed.systems)) {
     parsed.systems = [];
+  }
+  if (!Array.isArray(parsed.contracts)) {
+    parsed.contracts = [];
   }
   return parsed;
 }
@@ -437,6 +442,75 @@ const homeSystemInputSchema = z.object({
   notes: z.string().max(3000).optional(),
 });
 
+const contractCategorySchema = z.enum([
+  'Luce',
+  'Gas',
+  'Acqua',
+  'Internet / Fibra',
+  'Assicurazione casa',
+  'Mutuo / Finanziamento',
+  'Tasse',
+  'Condominio',
+  'Abbonamento casa',
+  'Altro',
+]);
+
+const contractFrequencySchema = z.enum([
+  'mensile',
+  'bimestrale',
+  'trimestrale',
+  'semestrale',
+  'annuale',
+  'una-tantum',
+]);
+
+const contractStatusSchema = z.enum(['attivo', 'sospeso', 'cessato']);
+
+const contractPortalUrlSchema = z
+  .string()
+  .max(500)
+  .refine((v) => {
+    if (!v) return true;
+    try {
+      const parsed = new URL(v);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }, 'URL portale non valido (usa https:// o http://)');
+
+const contractInputSchema = z.object({
+  name: z.string().min(1).max(140),
+  category: contractCategorySchema,
+  provider: z.string().min(1).max(140),
+  planName: z.string().max(140).optional(),
+  contractCode: z.string().max(120).optional(),
+  meterCode: z.string().max(120).optional(),
+  ownerUserId: z.string().max(80).optional(),
+  ownerName: z.string().max(120).optional(),
+  status: contractStatusSchema.optional(),
+  amountEur: z.number().nonnegative().max(1000000).optional(),
+  frequency: contractFrequencySchema,
+  paymentMethod: z.string().max(120).optional(),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  nextDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  renewalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+  noticeDays: z.number().int().min(0).max(365).optional(),
+  supportPhone: z.string().max(60).optional(),
+  supportEmail: z.string().email().max(160).optional().or(z.literal('')),
+  portalUrl: contractPortalUrlSchema.optional().or(z.literal('')),
+  documentIds: z.array(z.string().max(80)).max(60).optional(),
+  notes: z.string().max(3000).optional(),
+});
+
+const contractPaymentInputSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  amountEur: z.number().nonnegative().max(1000000),
+  reference: z.string().max(120).optional(),
+  notes: z.string().max(1000).optional(),
+  advanceNextDueDate: z.boolean().optional(),
+});
+
 const backupDatabaseSchema = z.object({
   version: z.number().int().min(1),
   settings: settingsInputSchema,
@@ -452,6 +526,7 @@ const backupDatabaseSchema = z.object({
   documents: z.array(z.any()),
   vehicles: z.array(z.any()).optional(),
   systems: z.array(z.any()).optional(),
+  contracts: z.array(z.any()).optional(),
 });
 
 // Configure multer disk storage with UUID names & MIME allowlist
@@ -554,6 +629,14 @@ async function startServer() {
         const found = authStore.findById(v.ownerUserId);
         if (!found) return v;
         return { ...v, ownerName: formatUserFullName(found) };
+      });
+    }
+    if (Array.isArray(db.contracts)) {
+      db.contracts = db.contracts.map((c) => {
+        if (!c.ownerUserId) return c;
+        const found = authStore.findById(c.ownerUserId);
+        if (!found) return c;
+        return { ...c, ownerName: formatUserFullName(found) };
       });
     }
   }
@@ -790,6 +873,12 @@ async function startServer() {
         );
         dbChanged = true;
       }
+      if (db.contracts.some((c) => c.ownerUserId === req.params.id)) {
+        db.contracts = db.contracts.map((c) =>
+          c.ownerUserId === req.params.id ? { ...c, ownerUserId: undefined } : c,
+        );
+        dbChanged = true;
+      }
       if (dbChanged) saveDatabase(db);
       res.json({ ok: true });
     } catch (err) {
@@ -1006,17 +1095,63 @@ async function startServer() {
     res.json({ floorPlan: fp, storage: getStorageStats() });
   });
 
+  function clearRoomReferences(roomIds: Set<string>): void {
+    if (roomIds.size === 0) return;
+    db.storageContainers = db.storageContainers.map((s) =>
+      s.roomId && roomIds.has(s.roomId) ? { ...s, roomId: undefined } : s,
+    );
+    db.items = db.items.map((i) => (i.roomId && roomIds.has(i.roomId) ? { ...i, roomId: undefined } : i));
+    db.assets = db.assets.map((a) => (a.roomId && roomIds.has(a.roomId) ? { ...a, roomId: undefined } : a));
+    db.maintenanceTasks = db.maintenanceTasks.map((t) =>
+      t.roomId && roomIds.has(t.roomId) ? { ...t, roomId: undefined } : t,
+    );
+    db.documents = db.documents.map((d) =>
+      d.roomId && roomIds.has(d.roomId) ? { ...d, roomId: undefined } : d,
+    );
+    db.systems = db.systems.map((sys) => ({
+      ...sys,
+      roomIds: sys.roomIds?.filter((id) => !roomIds.has(id)),
+      mapRows: (sys.mapRows || []).map((row) =>
+        row.roomId && roomIds.has(row.roomId) ? { ...row, roomId: undefined } : row,
+      ),
+      photos: (sys.photos || []).map((p) =>
+        p.roomId && roomIds.has(p.roomId) ? { ...p, roomId: undefined } : p,
+      ),
+    }));
+  }
+
   app.delete('/api/floor-plans/:id', (req, res) => {
     const idx = db.floorPlans.findIndex((f) => f.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'Planimetria non trovata' });
       return;
     }
+    const moveRoomsTo = typeof req.query.moveRoomsTo === 'string' ? req.query.moveRoomsTo.trim() : '';
+    const targetPlan =
+      moveRoomsTo && moveRoomsTo !== req.params.id
+        ? db.floorPlans.find((f) => f.id === moveRoomsTo)
+        : undefined;
+    if (moveRoomsTo && !targetPlan) {
+      res.status(400).json({ error: 'Planimetria di destinazione non valida' });
+      return;
+    }
+
     const [removed] = db.floorPlans.splice(idx, 1);
-    db.rooms = db.rooms.filter((r) => r.floorPlanId !== removed.id);
-    if (removed.isUploadedFile && removed.imageUrl.startsWith('/api/files/')) {
-      const fn = decodeURIComponent(removed.imageUrl.replace('/api/files/', ''));
-      cleanupOrphanFile(db, fn);
+    if (targetPlan) {
+      db.rooms = db.rooms.map((r) =>
+        r.floorPlanId === removed.id
+          ? { ...r, floorPlanId: targetPlan.id, pinX: null, pinY: null }
+          : r,
+      );
+    } else {
+      const removedRoomIds = new Set(db.rooms.filter((r) => r.floorPlanId === removed.id).map((r) => r.id));
+      db.rooms = db.rooms.filter((r) => r.floorPlanId !== removed.id);
+      clearRoomReferences(removedRoomIds);
+    }
+
+    const fileName = removed.isUploadedFile ? extractUploadedFileName(removed.imageUrl) : null;
+    if (fileName) {
+      cleanupOrphanFile(db, fileName);
     }
     saveDatabase(db);
     res.json({ ok: true, storage: getStorageStats() });
@@ -1059,20 +1194,7 @@ async function startServer() {
   app.delete('/api/rooms/:id', (req, res) => {
     const roomId = req.params.id;
     db.rooms = db.rooms.filter((r) => r.id !== roomId);
-    // Clear dangling references safely
-    db.storageContainers = db.storageContainers.map((s) =>
-      s.roomId === roomId ? { ...s, roomId: undefined } : s,
-    );
-    db.items = db.items.map((i) => (i.roomId === roomId ? { ...i, roomId: undefined } : i));
-    db.assets = db.assets.map((a) => (a.roomId === roomId ? { ...a, roomId: undefined } : a));
-    db.maintenanceTasks = db.maintenanceTasks.map((t) => (t.roomId === roomId ? { ...t, roomId: undefined } : t));
-    db.documents = db.documents.map((d) => (d.roomId === roomId ? { ...d, roomId: undefined } : d));
-    db.systems = db.systems.map((sys) => ({
-      ...sys,
-      roomIds: sys.roomIds?.filter((id) => id !== roomId),
-      mapRows: (sys.mapRows || []).map((row) => (row.roomId === roomId ? { ...row, roomId: undefined } : row)),
-      photos: (sys.photos || []).map((p) => (p.roomId === roomId ? { ...p, roomId: undefined } : p)),
-    }));
+    clearRoomReferences(new Set([roomId]));
     saveDatabase(db);
     res.json({ ok: true });
   });
@@ -1588,6 +1710,10 @@ async function startServer() {
     db.systems = db.systems.map((sys) => ({
       ...sys,
       documentIds: sys.documentIds?.filter((id) => id !== removed.id),
+    }));
+    db.contracts = db.contracts.map((c) => ({
+      ...c,
+      documentIds: c.documentIds?.filter((id) => id !== removed.id),
     }));
     cleanupOrphanFile(db, removed.fileName);
     saveDatabase(db);
@@ -2194,6 +2320,176 @@ async function startServer() {
     res.json({ system, storage: getStorageStats() });
   });
 
+  // Contracts & Utilities (Contratti, utenze, tasse, mutuo, assicurazione casa)
+  const CONTRACT_FREQ_MONTHS: Record<string, number> = {
+    mensile: 1,
+    bimestrale: 2,
+    trimestrale: 3,
+    semestrale: 6,
+    annuale: 12,
+  };
+
+  app.post('/api/contracts', (req, res) => {
+    const parsed = contractInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Compila i dati obbligatori del contratto (nome, categoria, fornitore, frequenza)' });
+      return;
+    }
+    const d = parsed.data;
+    const now = new Date().toISOString();
+    const ownerUser = d.ownerUserId ? authStore.findById(d.ownerUserId) : undefined;
+    const ownerName = ownerUser ? formatUserFullName(ownerUser) : d.ownerName?.trim() || undefined;
+    const validDocIds = Array.isArray(d.documentIds)
+      ? d.documentIds.filter((id) => db.documents.some((doc) => doc.id === id))
+      : [];
+
+    const contract: DimoraDatabase['contracts'][number] = {
+      id: `ctr-${crypto.randomUUID().slice(0, 8)}`,
+      name: d.name.trim(),
+      category: d.category,
+      provider: d.provider.trim(),
+      planName: d.planName?.trim() || undefined,
+      contractCode: d.contractCode?.trim() || undefined,
+      meterCode: d.meterCode?.trim() || undefined,
+      ownerUserId: ownerUser?.id,
+      ownerName,
+      status: d.status || 'attivo',
+      amountEur: d.amountEur,
+      frequency: d.frequency,
+      paymentMethod: d.paymentMethod?.trim() || undefined,
+      startDate: d.startDate || undefined,
+      nextDueDate: d.nextDueDate || undefined,
+      renewalDate: d.renewalDate || undefined,
+      noticeDays: d.noticeDays,
+      supportPhone: d.supportPhone?.trim() || undefined,
+      supportEmail: d.supportEmail?.trim() || undefined,
+      portalUrl: d.portalUrl?.trim() || undefined,
+      documentIds: validDocIds,
+      payments: [],
+      notes: d.notes?.trim() || undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.contracts.push(contract);
+    saveDatabase(db);
+    res.status(201).json(contract);
+  });
+
+  app.put('/api/contracts/:id', (req, res) => {
+    const contract = db.contracts.find((c) => c.id === req.params.id);
+    if (!contract) {
+      res.status(404).json({ error: 'Contratto non trovato' });
+      return;
+    }
+    const parsed = contractInputSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati contratto non validi' });
+      return;
+    }
+    const d = parsed.data;
+    if (d.name !== undefined) contract.name = d.name.trim();
+    if (d.category !== undefined) contract.category = d.category;
+    if (d.provider !== undefined) contract.provider = d.provider.trim();
+    if (d.planName !== undefined) contract.planName = d.planName.trim() || undefined;
+    if (d.contractCode !== undefined) contract.contractCode = d.contractCode.trim() || undefined;
+    if (d.meterCode !== undefined) contract.meterCode = d.meterCode.trim() || undefined;
+    if (d.ownerUserId !== undefined) {
+      if (d.ownerUserId) {
+        const ownerUser = authStore.findById(d.ownerUserId);
+        if (ownerUser) {
+          contract.ownerUserId = ownerUser.id;
+          contract.ownerName = formatUserFullName(ownerUser);
+        }
+      } else {
+        contract.ownerUserId = undefined;
+        if (d.ownerName !== undefined) contract.ownerName = d.ownerName.trim() || undefined;
+      }
+    } else if (d.ownerName !== undefined && !contract.ownerUserId) {
+      contract.ownerName = d.ownerName.trim() || undefined;
+    }
+    if (d.status !== undefined) contract.status = d.status;
+    if (d.amountEur !== undefined) contract.amountEur = d.amountEur;
+    if (d.frequency !== undefined) contract.frequency = d.frequency;
+    if (d.paymentMethod !== undefined) contract.paymentMethod = d.paymentMethod.trim() || undefined;
+    if (d.startDate !== undefined) contract.startDate = d.startDate || undefined;
+    if (d.nextDueDate !== undefined) contract.nextDueDate = d.nextDueDate || undefined;
+    if (d.renewalDate !== undefined) contract.renewalDate = d.renewalDate || undefined;
+    if (d.noticeDays !== undefined) contract.noticeDays = d.noticeDays;
+    if (d.supportPhone !== undefined) contract.supportPhone = d.supportPhone.trim() || undefined;
+    if (d.supportEmail !== undefined) contract.supportEmail = d.supportEmail.trim() || undefined;
+    if (d.portalUrl !== undefined) contract.portalUrl = d.portalUrl.trim() || undefined;
+    if (d.documentIds !== undefined) {
+      contract.documentIds = d.documentIds.filter((id) => db.documents.some((doc) => doc.id === id));
+    }
+    if (d.notes !== undefined) contract.notes = d.notes.trim() || undefined;
+    contract.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json(contract);
+  });
+
+  app.delete('/api/contracts/:id', (req, res) => {
+    const idx = db.contracts.findIndex((c) => c.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Contratto non trovato' });
+      return;
+    }
+    db.contracts.splice(idx, 1);
+    saveDatabase(db);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/contracts/:id/payments', (req, res) => {
+    const contract = db.contracts.find((c) => c.id === req.params.id);
+    if (!contract) {
+      res.status(404).json({ error: 'Contratto non trovato' });
+      return;
+    }
+    const parsed = contractPaymentInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Inserisci data e importo validi' });
+      return;
+    }
+    const d = parsed.data;
+    const payment: DimoraDatabase['contracts'][number]['payments'][number] = {
+      id: `pay-${crypto.randomUUID().slice(0, 8)}`,
+      date: d.date,
+      amountEur: d.amountEur,
+      reference: d.reference?.trim() || undefined,
+      notes: d.notes?.trim() || undefined,
+    };
+    if (!Array.isArray(contract.payments)) contract.payments = [];
+    contract.payments.unshift(payment);
+    contract.payments.sort((a, b) => b.date.localeCompare(a.date));
+
+    if (d.advanceNextDueDate && contract.frequency !== 'una-tantum') {
+      const months = CONTRACT_FREQ_MONTHS[contract.frequency];
+      if (months) {
+        const baseDate = contract.nextDueDate || d.date;
+        contract.nextDueDate = addMonthsToISODate(baseDate, months);
+      }
+    }
+    contract.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.status(201).json({ contract, payment });
+  });
+
+  app.delete('/api/contracts/:id/payments/:paymentId', (req, res) => {
+    const contract = db.contracts.find((c) => c.id === req.params.id);
+    if (!contract) {
+      res.status(404).json({ error: 'Contratto non trovato' });
+      return;
+    }
+    const before = (contract.payments || []).length;
+    contract.payments = (contract.payments || []).filter((p) => p.id !== req.params.paymentId);
+    if (contract.payments.length === before) {
+      res.status(404).json({ error: 'Pagamento non trovato' });
+      return;
+    }
+    contract.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ contract });
+  });
+
   // Backup export & import (Admin only)
   app.get('/api/backup/export', requireAdmin, (_req, res) => {
     const dateStamp = new Date().toISOString().slice(0, 10);
@@ -2215,6 +2511,7 @@ async function startServer() {
         : [],
       vehicles: Array.isArray(parsed.data.vehicles) ? parsed.data.vehicles : [],
       systems: Array.isArray(parsed.data.systems) ? parsed.data.systems : [],
+      contracts: Array.isArray(parsed.data.contracts) ? parsed.data.contracts : [],
     };
     saveDatabase(db);
     res.json({ db, storage: getStorageStats() });

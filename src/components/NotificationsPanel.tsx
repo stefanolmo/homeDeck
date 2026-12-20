@@ -132,6 +132,8 @@ export function NotificationsPanel({ users, currentUser, onToast }: Notification
         warrantyDaysAhead: Number(config.warrantyDaysAhead) || 45,
         includeVehicles: config.includeVehicles !== false,
         vehicleDaysAhead: Number(config.vehicleDaysAhead) || 30,
+        includeContracts: config.includeContracts !== false,
+        contractDaysAhead: Number(config.contractDaysAhead) || 30,
       });
       setConfig(res.config);
       setPreview(res.preview);
@@ -559,6 +561,27 @@ export function NotificationsPanel({ users, currentUser, onToast }: Notification
                 className="w-20 px-2.5 py-1.5 text-sm border ui-border rounded-lg font-mono text-right disabled:opacity-50"
               />
             </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-sm ui-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.includeContracts !== false}
+                  onChange={(e) => updateField('includeContracts', e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+                Contratti e utenze (anticipo gg)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                disabled={config.includeContracts === false}
+                value={config.contractDaysAhead ?? 30}
+                onChange={(e) => updateField('contractDaysAhead', Number(e.target.value))}
+                className="w-20 px-2.5 py-1.5 text-sm border ui-border rounded-lg font-mono text-right disabled:opacity-50"
+              />
+            </div>
           </div>
         </section>
 
@@ -572,7 +595,7 @@ export function NotificationsPanel({ users, currentUser, onToast }: Notification
           </div>
 
           {preview && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
               <div className="rounded-lg border ui-border ui-surface-muted p-3">
                 <p className="text-lg font-semibold font-mono tabular-nums ui-danger">
                   {preview.overdueMaintenanceCount}
@@ -596,6 +619,12 @@ export function NotificationsPanel({ users, currentUser, onToast }: Notification
                   {preview.expiringVehiclesCount ?? 0}
                 </p>
                 <p className="text-[11px] ui-subtle mt-0.5">Auto</p>
+              </div>
+              <div className="rounded-lg border ui-border ui-surface-muted p-3">
+                <p className="text-lg font-semibold font-mono tabular-nums ui-ink">
+                  {preview.expiringContractsCount ?? 0}
+                </p>
+                <p className="text-[11px] ui-subtle mt-0.5">Contratti</p>
               </div>
             </div>
           )}

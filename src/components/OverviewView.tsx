@@ -10,6 +10,7 @@ export type NavSection =
   | 'warranties'
   | 'systems'
   | 'vehicles'
+  | 'contracts'
   | 'maintenance'
   | 'maintainers'
   | 'documents'
@@ -28,6 +29,7 @@ interface OverviewViewProps {
       containerId?: string;
       vehicleId?: string;
       systemId?: string;
+      contractId?: string;
     },
   ) => void;
   onCompleteTask: (taskId: string) => void;

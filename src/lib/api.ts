@@ -14,10 +14,15 @@ import type {
   StorageContainer,
   StorageStats,
   AuthStatusResponse,
+  ContractCategory,
+  ContractFrequency,
+  ContractPaymentLog,
+  ContractStatus,
   HomeSystem,
   HomeSystemMapRow,
   HomeSystemPhoto,
   HomeSystemType,
+  HouseContract,
   NotificationConfigPublic,
   NotificationStatusResponse,
   UserPublic,
@@ -142,10 +147,12 @@ export const api = {
       method: 'POST',
       body: formData,
     }),
-  deleteFloorPlan: (id: string) =>
-    request<{ ok: boolean; storage: StorageStats }>(`/api/floor-plans/${encodeURIComponent(id)}`, {
+  deleteFloorPlan: (id: string, moveRoomsTo?: string) => {
+    const qs = moveRoomsTo ? `?moveRoomsTo=${encodeURIComponent(moveRoomsTo)}` : '';
+    return request<{ ok: boolean; storage: StorageStats }>(`/api/floor-plans/${encodeURIComponent(id)}${qs}`, {
       method: 'DELETE',
-    }),
+    });
+  },
 
   // Rooms
   createRoom: (payload: Omit<Room, 'id'>) =>
@@ -460,6 +467,82 @@ export const api = {
       { method: 'DELETE' },
     ),
 
+  // Contracts & Utilities (Contratti e utenze)
+  createContract: (payload: {
+    name: string;
+    category: ContractCategory;
+    provider: string;
+    planName?: string;
+    contractCode?: string;
+    meterCode?: string;
+    ownerUserId?: string;
+    ownerName?: string;
+    status?: ContractStatus;
+    amountEur?: number;
+    frequency: ContractFrequency;
+    paymentMethod?: string;
+    startDate?: string;
+    nextDueDate?: string;
+    renewalDate?: string;
+    noticeDays?: number;
+    supportPhone?: string;
+    supportEmail?: string;
+    portalUrl?: string;
+    documentIds?: string[];
+    notes?: string;
+  }) => request<HouseContract>('/api/contracts', { method: 'POST', body: JSON.stringify(payload) }),
+  updateContract: (
+    id: string,
+    payload: Partial<{
+      name: string;
+      category: ContractCategory;
+      provider: string;
+      planName: string;
+      contractCode: string;
+      meterCode: string;
+      ownerUserId: string;
+      ownerName: string;
+      status: ContractStatus;
+      amountEur: number;
+      frequency: ContractFrequency;
+      paymentMethod: string;
+      startDate: string;
+      nextDueDate: string;
+      renewalDate: string;
+      noticeDays: number;
+      supportPhone: string;
+      supportEmail: string;
+      portalUrl: string;
+      documentIds: string[];
+      notes: string;
+    }>,
+  ) =>
+    request<HouseContract>(`/api/contracts/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteContract: (id: string) =>
+    request<{ ok: boolean }>(`/api/contracts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createContractPayment: (
+    contractId: string,
+    payload: {
+      date: string;
+      amountEur: number;
+      reference?: string;
+      notes?: string;
+      advanceNextDueDate?: boolean;
+    },
+  ) =>
+    request<{ contract: HouseContract; payment: ContractPaymentLog }>(
+      `/api/contracts/${encodeURIComponent(contractId)}/payments`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  deleteContractPayment: (contractId: string, paymentId: string) =>
+    request<{ contract: HouseContract }>(
+      `/api/contracts/${encodeURIComponent(contractId)}/payments/${encodeURIComponent(paymentId)}`,
+      { method: 'DELETE' },
+    ),
+
   // Notifications (Admin only)
   getNotifications: () => request<NotificationStatusResponse>('/api/notifications'),
   updateNotifications: (payload: {
@@ -480,6 +563,8 @@ export const api = {
     warrantyDaysAhead?: number;
     includeVehicles?: boolean;
     vehicleDaysAhead?: number;
+    includeContracts?: boolean;
+    contractDaysAhead?: number;
   }) =>
     request<{ config: NotificationConfigPublic; preview: NotificationStatusResponse['preview'] }>(
       '/api/notifications',

@@ -298,6 +298,64 @@ export interface HomeSystem {
   updatedAt: string;
 }
 
+export type ContractCategory =
+  | 'Luce'
+  | 'Gas'
+  | 'Acqua'
+  | 'Internet / Fibra'
+  | 'Assicurazione casa'
+  | 'Mutuo / Finanziamento'
+  | 'Tasse'
+  | 'Condominio'
+  | 'Abbonamento casa'
+  | 'Altro';
+
+export type ContractFrequency =
+  | 'mensile'
+  | 'bimestrale'
+  | 'trimestrale'
+  | 'semestrale'
+  | 'annuale'
+  | 'una-tantum';
+
+export type ContractStatus = 'attivo' | 'sospeso' | 'cessato';
+
+export interface ContractPaymentLog {
+  id: string;
+  date: string; // YYYY-MM-DD
+  amountEur: number;
+  reference?: string;
+  notes?: string;
+}
+
+export interface HouseContract {
+  id: string;
+  name: string;
+  category: ContractCategory;
+  provider: string;
+  planName?: string;
+  contractCode?: string;
+  meterCode?: string; // POD / PDR / codice utente
+  ownerUserId?: string;
+  ownerName?: string;
+  status: ContractStatus;
+  amountEur?: number;
+  frequency: ContractFrequency;
+  paymentMethod?: string; // descriptive only (SDD, PagoPA, F24...)
+  startDate?: string;
+  nextDueDate?: string;
+  renewalDate?: string;
+  noticeDays?: number;
+  supportPhone?: string;
+  supportEmail?: string;
+  portalUrl?: string;
+  documentIds?: string[];
+  payments: ContractPaymentLog[];
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type UserRole = 'admin' | 'member';
 
 export interface UserPublic {
@@ -340,6 +398,7 @@ export interface DimoraDatabase {
   documents: HouseDocument[];
   vehicles: Vehicle[];
   systems: HomeSystem[];
+  contracts: HouseContract[];
 }
 
 export interface StorageStats {
@@ -372,6 +431,8 @@ export interface NotificationConfigPublic {
   warrantyDaysAhead: number;
   includeVehicles?: boolean;
   vehicleDaysAhead?: number;
+  includeContracts?: boolean;
+  contractDaysAhead?: number;
   lastDigestDate?: string;
   lastSentAt?: string;
   lastSentStatus?: 'ok' | 'error';
@@ -383,6 +444,7 @@ export interface NotificationDigestSummary {
   upcomingMaintenanceCount: number;
   expiringWarrantiesCount: number;
   expiringVehiclesCount?: number;
+  expiringContractsCount?: number;
   totalItems: number;
 }
 

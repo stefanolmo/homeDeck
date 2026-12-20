@@ -9,6 +9,7 @@ import {
   Map as MapIcon,
   Menu,
   Moon,
+  ReceiptText,
   Search,
   Server,
   Settings,
@@ -27,6 +28,7 @@ import { InventoriesView } from './components/InventoriesView';
 import { WarrantiesView } from './components/WarrantiesView';
 import { SystemsView } from './components/SystemsView';
 import { VehiclesView } from './components/VehiclesView';
+import { ContractsView } from './components/ContractsView';
 import { MaintenanceView } from './components/MaintenanceView';
 import { MaintainersView } from './components/MaintainersView';
 import { DocumentsView } from './components/DocumentsView';
@@ -43,6 +45,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; Icon: typeof Home }> = [
   { id: 'warranties', label: 'Garanzie e apparati', Icon: ShieldCheck },
   { id: 'systems', label: 'Impianti', Icon: Zap },
   { id: 'vehicles', label: 'Automobili', Icon: Car },
+  { id: 'contracts', label: 'Contratti e utenze', Icon: ReceiptText },
   { id: 'maintenance', label: 'Manutenzioni', Icon: CalendarClock },
   { id: 'maintainers', label: 'Manutentori', Icon: Users },
   { id: 'documents', label: 'Documenti e manuali', Icon: FileText },
@@ -57,6 +60,7 @@ const SECTION_META: Record<NavSection, { title: string; subtitle: string }> = {
   warranties: { title: 'Garanzie ed elettrodomestici', subtitle: 'Monitoraggio scadenze, seriali, fornitori e manuali di impianti e apparati.' },
   systems: { title: 'Impianti di casa', subtitle: 'Elettrico, idraulico, pavimento radiante e fotovoltaico: mappe tecniche, foto di cantiere ed emergenze.' },
   vehicles: { title: 'Automobili', subtitle: 'Dati auto, foto, proprietario, tagliandi, revisioni, assicurazione e storico interventi.' },
+  contracts: { title: 'Contratti e utenze', subtitle: 'Luce, gas, acqua, internet, mutuo, tasse e assicurazione casa: costi, scadenze, preavvisi e storico pagamenti.' },
   maintenance: { title: 'Scheduler manutenzioni', subtitle: 'Scadenzario periodico con vista calendario e storico interventi.' },
   maintainers: { title: 'Rubrica manutentori', subtitle: 'Contatti diretti e note di intervento dei tecnici di fiducia.' },
   documents: { title: 'Archivio documenti e manuali', subtitle: 'Conservazione locale sicura di PDF, ricevute, certificati e planimetrie.' },
@@ -90,6 +94,7 @@ export default function App() {
     containerId?: string;
     vehicleId?: string;
     systemId?: string;
+    contractId?: string;
   }>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -209,6 +214,7 @@ export default function App() {
       containerId?: string;
       vehicleId?: string;
       systemId?: string;
+      contractId?: string;
     },
   ) => {
     setSection(next);
@@ -243,6 +249,25 @@ export default function App() {
     return count;
   }, [db]);
 
+  const urgentContractsCount = useMemo(() => {
+    if (!db) return 0;
+    let count = 0;
+    for (const c of db.contracts || []) {
+      if (c.status !== 'attivo') continue;
+      if (c.nextDueDate && daysUntil(c.nextDueDate) < 0) {
+        count += 1;
+        continue;
+      }
+      if (c.renewalDate && c.noticeDays !== undefined) {
+        const noticeLeft = daysUntil(c.renewalDate) - c.noticeDays;
+        if (noticeLeft <= 0 && daysUntil(c.renewalDate) >= 0) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }, [db]);
+
   const searchResults = useMemo(() => {
     if (!db || !globalQuery.trim()) return [];
     const q = globalQuery.trim().toLowerCase();
@@ -259,6 +284,7 @@ export default function App() {
         containerId?: string;
         vehicleId?: string;
         systemId?: string;
+        contractId?: string;
       };
     }> = [];
 
@@ -369,6 +395,19 @@ export default function App() {
         }
       }
     }
+    for (const c of db.contracts || []) {
+      const hay = `${c.name} ${c.provider} ${c.category} ${c.planName || ''} ${c.contractCode || ''} ${c.meterCode || ''} ${c.ownerName || ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        hits.push({
+          id: c.id,
+          group: 'Contratti',
+          title: c.name,
+          subtitle: [c.provider, c.category, c.contractCode || c.meterCode || ''].filter(Boolean).join(' · '),
+          target: 'contracts',
+          payload: { contractId: c.id },
+        });
+      }
+    }
     for (const d of db.documents) {
       if (`${d.title} ${d.originalName} ${d.category}`.toLowerCase().includes(q)) {
         hits.push({ id: d.id, group: 'Documenti', title: d.title, subtitle: d.category, target: 'documents' });
@@ -473,6 +512,11 @@ export default function App() {
               {id === 'vehicles' && overdueVehiclesCount > 0 && (
                 <span className="text-xs font-mono tabular-nums ui-danger font-semibold shrink-0">
                   {overdueVehiclesCount}
+                </span>
+              )}
+              {id === 'contracts' && urgentContractsCount > 0 && (
+                <span className="text-xs font-mono tabular-nums ui-danger font-semibold shrink-0">
+                  {urgentContractsCount}
                 </span>
               )}
             </button>
@@ -644,6 +688,16 @@ export default function App() {
               db={db}
               users={users}
               initialVehicleId={navPayload.vehicleId}
+              onRefresh={refresh}
+              onToast={showToast}
+            />
+          )}
+          {section === 'contracts' && (
+            <ContractsView
+              db={db}
+              users={users}
+              initialContractId={navPayload.contractId}
+              onNavigateSection={(target) => handleNavigate(target)}
               onRefresh={refresh}
               onToast={showToast}
             />
