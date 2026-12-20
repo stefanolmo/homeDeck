@@ -70,6 +70,8 @@ export function InventoriesView({
   const [editingCol, setEditingCol] = useState<CustomCollection | null>(null);
   const [coverFilePending, setCoverFilePending] = useState<File | null>(null);
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [deleteColTarget, setDeleteColTarget] = useState<CustomCollection | null>(null);
+  const [deletingCol, setDeletingCol] = useState(false);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [colForm, setColForm] = useState<{
     name: string;
@@ -304,15 +306,19 @@ export function InventoriesView({
   };
 
   const handleDeleteCollection = async (col: CustomCollection) => {
+    setDeletingCol(true);
     try {
       await api.deleteCollection(col.id);
-      await onRefresh();
       const remaining = db.collections.filter((c) => c.id !== col.id);
       setSelectedColId(remaining[0]?.id || '');
+      setDeleteColTarget(null);
       setColModalOpen(false);
+      await onRefresh();
       onToast(`Inventario "${col.name}" eliminato`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Errore eliminazione inventario', 'err');
+    } finally {
+      setDeletingCol(false);
     }
   };
 
@@ -511,6 +517,17 @@ export function InventoriesView({
                     <ImagePlus className="w-3.5 h-3.5" />
                     {uploadingCover ? 'Caricamento...' : currentCol.coverImageUrl ? 'Cambia immagine' : 'Carica immagine'}
                   </button>
+                  {currentCol.coverImageUrl && (
+                    <button
+                      type="button"
+                      disabled={uploadingCover}
+                      onClick={() => handleRemoveCoverDirect(currentCol.id)}
+                      className="px-3 py-2 text-xs font-medium ui-danger border border-red-500/30 hover:bg-red-500/10 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Rimuovi immagine
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => openEditCollectionModal(currentCol)}
@@ -526,6 +543,16 @@ export function InventoriesView({
                   >
                     <Download className="w-3.5 h-3.5" />
                     Esporta CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteColTarget(currentCol)}
+                    aria-label={`Elimina inventario ${currentCol.name}`}
+                    title="Elimina inventario"
+                    className="px-3 py-2 text-xs font-medium ui-danger border border-red-500/30 hover:bg-red-500/10 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Elimina
                   </button>
                   <button
                     type="button"
@@ -549,9 +576,11 @@ export function InventoriesView({
                 />
                 <button
                   type="button"
+                  disabled={uploadingCover}
                   onClick={() => handleRemoveCoverDirect(currentCol.id)}
                   aria-label="Rimuovi immagine di copertina"
-                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity absolute top-2.5 right-2.5 p-1.5 rounded-md bg-[#151311]/70 text-white hover:bg-[#151311]/90"
+                  title="Rimuovi immagine di copertina"
+                  className="transition-colors absolute top-2.5 right-2.5 p-1.5 rounded-md bg-[#151311]/70 text-white hover:bg-[#9E2A2B] disabled:opacity-60"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -812,11 +841,21 @@ export function InventoriesView({
                   onChange={(e) => setCoverFilePending(e.target.files?.[0] || null)}
                   className="text-xs ui-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-[var(--accent-soft)] file:text-[var(--accent-ink)]"
                 />
+                {coverFilePending && (
+                  <button
+                    type="button"
+                    onClick={() => setCoverFilePending(null)}
+                    className="text-xs ui-subtle hover:ui-ink hover:underline"
+                  >
+                    Annulla selezione
+                  </button>
+                )}
                 {editingCol?.coverImageUrl && !coverFilePending && (
                   <button
                     type="button"
+                    disabled={uploadingCover}
                     onClick={() => handleRemoveCoverDirect(editingCol.id)}
-                    className="text-xs ui-danger hover:underline"
+                    className="text-xs ui-danger hover:underline disabled:opacity-60"
                   >
                     Rimuovi immagine attuale
                   </button>
@@ -955,9 +994,10 @@ export function InventoriesView({
               {editingCol && (
                 <button
                   type="button"
-                  onClick={() => handleDeleteCollection(editingCol)}
-                  className="px-3 py-2 text-xs font-medium ui-danger hover:bg-red-500/15 rounded-md"
+                  onClick={() => setDeleteColTarget(editingCol)}
+                  className="px-3 py-2 text-xs font-medium ui-danger hover:bg-red-500/15 rounded-md inline-flex items-center gap-1.5"
                 >
+                  <Trash2 className="w-3.5 h-3.5" />
                   Elimina intero inventario
                 </button>
               )}
@@ -1221,6 +1261,61 @@ export function InventoriesView({
           </form>
         </Modal>
       )}
+
+      {/* Delete Collection Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteColTarget)}
+        onClose={() => {
+          if (!deletingCol) setDeleteColTarget(null);
+        }}
+        title="Elimina inventario"
+        subtitle={
+          deleteColTarget
+            ? `Stai per eliminare l'inventario “${deleteColTarget.name}”.`
+            : undefined
+        }
+        width="md"
+      >
+        {deleteColTarget && (() => {
+          const count = db.items.filter((i) => i.collectionId === deleteColTarget.id).length;
+          return (
+            <div className="space-y-4">
+              {count > 0 ? (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3.5 text-sm ui-danger">
+                  Verranno eliminate anche{' '}
+                  <span className="font-semibold">
+                    {count} {count === 1 ? 'voce' : 'voci'}
+                  </span>{' '}
+                  contenute in questo inventario. Eventuali documenti collegati resteranno in archivio (solo scollegati).
+                </div>
+              ) : (
+                <p className="text-sm ui-muted">
+                  Questo inventario non contiene voci. Verrà rimossa anche l’eventuale immagine di copertina caricata.
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-2 border-t ui-border">
+                <button
+                  type="button"
+                  disabled={deletingCol}
+                  onClick={() => setDeleteColTarget(null)}
+                  className="px-4 py-2 text-sm font-medium ui-muted ui-row-hover rounded-md"
+                >
+                  Annulla
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingCol}
+                  onClick={() => handleDeleteCollection(deleteColTarget)}
+                  className="px-4 py-2 text-sm font-medium bg-[#9E2A2B] hover:bg-[#822223] text-white rounded-md disabled:opacity-60 inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {deletingCol ? 'Eliminazione...' : 'Elimina inventario'}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
     </div>
   );
 }

@@ -1423,8 +1423,14 @@ async function startServer() {
   app.delete('/api/collections/:id', (req, res) => {
     const colId = req.params.id;
     const removed = db.collections.find((c) => c.id === colId);
+    const removedItemIds = new Set(db.items.filter((i) => i.collectionId === colId).map((i) => i.id));
     db.collections = db.collections.filter((c) => c.id !== colId);
     db.items = db.items.filter((i) => i.collectionId !== colId);
+    if (removedItemIds.size > 0) {
+      db.documents = db.documents.map((d) =>
+        d.itemId && removedItemIds.has(d.itemId) ? { ...d, itemId: undefined } : d,
+      );
+    }
     const prevFile = extractUploadedFileName(removed?.coverImageUrl);
     if (prevFile) cleanupOrphanFile(db, prevFile);
     saveDatabase(db);
@@ -1471,7 +1477,9 @@ async function startServer() {
   });
 
   app.delete('/api/items/:id', (req, res) => {
-    db.items = db.items.filter((i) => i.id !== req.params.id);
+    const itemId = req.params.id;
+    db.items = db.items.filter((i) => i.id !== itemId);
+    db.documents = db.documents.map((d) => (d.itemId === itemId ? { ...d, itemId: undefined } : d));
     saveDatabase(db);
     res.json({ ok: true });
   });
