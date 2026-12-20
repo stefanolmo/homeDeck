@@ -273,7 +273,9 @@ export const api = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `home-deck-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const now = new Date();
+    const dateStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    a.download = `home-deck-backup-${dateStamp}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();

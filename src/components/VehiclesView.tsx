@@ -24,7 +24,7 @@ import type {
   VehicleFuelType,
 } from '../types';
 import { api } from '../lib/api';
-import { daysUntil, formatCurrency, formatDateIT, isSafeHref } from '../lib/format';
+import { daysUntil, formatCurrency, formatDateIT, isSafeHref, todayISO } from '../lib/format';
 import { Modal } from './ui/Modal';
 import { EmptyState } from './ui/EmptyState';
 
@@ -208,7 +208,7 @@ export function VehiclesView({
   const [completingDeadline, setCompletingDeadline] = useState<VehicleDeadline | null>(null);
   const [savingComplete, setSavingComplete] = useState(false);
   const [completeForm, setCompleteForm] = useState({
-    completedDate: new Date().toISOString().slice(0, 10),
+    completedDate: todayISO(),
     odometerKm: '',
     costEur: '',
     provider: '',
@@ -221,7 +221,7 @@ export function VehiclesView({
   const [logForm, setLogForm] = useState({
     category: 'Tagliando' as VehicleDeadlineCategory,
     title: '',
-    completedDate: new Date().toISOString().slice(0, 10),
+    completedDate: todayISO(),
     odometerKm: '',
     costEur: '',
     provider: '',
@@ -482,7 +482,7 @@ export function VehiclesView({
     if (!selectedVehicle) return;
     setCompletingDeadline(dl);
     setCompleteForm({
-      completedDate: new Date().toISOString().slice(0, 10),
+      completedDate: todayISO(),
       odometerKm: selectedVehicle.odometerKm !== undefined ? String(selectedVehicle.odometerKm) : '',
       costEur: dl.costEur !== undefined ? String(dl.costEur) : '',
       provider: dl.provider || '',
@@ -783,7 +783,7 @@ export function VehiclesView({
                   setLogForm({
                     category: 'Tagliando',
                     title: '',
-                    completedDate: new Date().toISOString().slice(0, 10),
+                    completedDate: todayISO(),
                     odometerKm: selectedVehicle.odometerKm !== undefined ? String(selectedVehicle.odometerKm) : '',
                     costEur: '',
                     provider: '',

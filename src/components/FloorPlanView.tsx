@@ -64,8 +64,12 @@ export function FloorPlanView({
     if (initialRoomId) {
       setActiveTab('plan');
       setActiveRoomId(initialRoomId);
+      const targetRoom = db.rooms.find((r) => r.id === initialRoomId);
+      if (targetRoom?.floorPlanId) {
+        setSelectedPlanId(targetRoom.floorPlanId);
+      }
     }
-  }, [initialRoomId]);
+  }, [initialRoomId, db.rooms]);
 
   // Modals
   const [roomModalOpen, setRoomModalOpen] = useState(false);

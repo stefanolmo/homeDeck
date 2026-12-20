@@ -91,10 +91,17 @@ function formatDateIT(isoDate: string): string {
 }
 
 function addMonthsISO(isoDate: string, months: number): string {
-  const d = new Date(`${isoDate.slice(0, 10)}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return isoDate;
-  d.setMonth(d.getMonth() + months);
-  return todayLocalISO(d);
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);
+  if (!match) return isoDate;
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const totalMonths = year * 12 + monthIdx + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIdx = ((totalMonths % 12) + 12) % 12;
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, targetMonthIdx + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, daysInTargetMonth);
+  return `${targetYear}-${String(targetMonthIdx + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
 export interface DigestDetails {
@@ -144,6 +151,7 @@ export function buildDigestDetails(
 
   if (config.includeMaintenance) {
     for (const task of db.maintenanceTasks) {
+      if (task.frequency === 'una-tantum' && task.lastCompletedDate) continue;
       if (!task.nextDueDate || !/^\d{4}-\d{2}-\d{2}/.test(task.nextDueDate)) continue;
       const daysLeft = daysBetweenISO(today, task.nextDueDate.slice(0, 10));
       if (daysLeft < 0) {

@@ -25,8 +25,11 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
+export function todayISO(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 export function daysUntil(dateStr: string): number {
@@ -36,10 +39,17 @@ export function daysUntil(dateStr: string): number {
 }
 
 export function getWarrantyExpiryDate(asset: AssetWarranty): string {
-  const base = new Date(`${asset.purchaseDate}T12:00:00Z`);
-  if (Number.isNaN(base.getTime())) return asset.purchaseDate;
-  base.setUTCMonth(base.getUTCMonth() + asset.warrantyMonths);
-  return base.toISOString().slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(asset.purchaseDate);
+  if (!match) return asset.purchaseDate;
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const totalMonths = year * 12 + monthIdx + asset.warrantyMonths;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIdx = ((totalMonths % 12) + 12) % 12;
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, targetMonthIdx + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, daysInTargetMonth);
+  return `${targetYear}-${String(targetMonthIdx + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
 export type WarrantyStatus = 'attiva' | 'scadenza' | 'scaduta';

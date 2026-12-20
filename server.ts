@@ -165,33 +165,43 @@ function slugify(value: string): string {
     .replace(/^-+|-+$/g, '') || 'inventario';
 }
 
+function todayLocalISO(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addMonthsClampedISO(dateStr: string, months: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (!match) return todayLocalISO();
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const totalMonths = year * 12 + monthIdx + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIdx = ((totalMonths % 12) + 12) % 12;
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, targetMonthIdx + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, daysInTargetMonth);
+  return `${targetYear}-${String(targetMonthIdx + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
 function advanceDateByFrequency(dateStr: string, frequency: MaintenanceFrequency): string {
-  const base = new Date(`${dateStr}T12:00:00Z`);
-  if (Number.isNaN(base.getTime())) {
-    return new Date().toISOString().slice(0, 10);
-  }
-  const d = new Date(base);
   switch (frequency) {
     case 'mensile':
-      d.setUTCMonth(d.getUTCMonth() + 1);
-      break;
+      return addMonthsClampedISO(dateStr, 1);
     case 'trimestrale':
-      d.setUTCMonth(d.getUTCMonth() + 3);
-      break;
+      return addMonthsClampedISO(dateStr, 3);
     case 'semestrale':
-      d.setUTCMonth(d.getUTCMonth() + 6);
-      break;
+      return addMonthsClampedISO(dateStr, 6);
     case 'annuale':
-      d.setUTCFullYear(d.getUTCFullYear() + 1);
-      break;
+      return addMonthsClampedISO(dateStr, 12);
     case 'biennale':
-      d.setUTCFullYear(d.getUTCFullYear() + 2);
-      break;
+      return addMonthsClampedISO(dateStr, 24);
     case 'una-tantum':
     default:
-      break;
+      return /^\d{4}-\d{2}-\d{2}/.test(dateStr) ? dateStr.slice(0, 10) : todayLocalISO();
   }
-  return d.toISOString().slice(0, 10);
 }
 
 // Validation schemas
@@ -627,7 +637,7 @@ async function startServer() {
       db.vehicles = db.vehicles.map((v) => {
         if (!v.ownerUserId) return v;
         const found = authStore.findById(v.ownerUserId);
-        if (!found) return v;
+        if (!found) return { ...v, ownerUserId: undefined };
         return { ...v, ownerName: formatUserFullName(found) };
       });
     }
@@ -635,7 +645,7 @@ async function startServer() {
       db.contracts = db.contracts.map((c) => {
         if (!c.ownerUserId) return c;
         const found = authStore.findById(c.ownerUserId);
-        if (!found) return c;
+        if (!found) return { ...c, ownerUserId: undefined };
         return { ...c, ownerName: formatUserFullName(found) };
       });
     }
@@ -1064,6 +1074,19 @@ async function startServer() {
     res.status(201).json({ floorPlan: fp, storage: getStorageStats() });
   });
 
+  function removeAutoFloorPlanDocIfUnused(fileName: string | null): void {
+    if (!fileName) return;
+    db.documents = db.documents.filter((doc) => {
+      if (doc.fileName !== fileName || doc.category !== 'Planimetria') return true;
+      const isLinked =
+        db.assets.some((a) => a.documentIds?.includes(doc.id)) ||
+        db.items.some((i) => i.documentIds?.includes(doc.id)) ||
+        db.systems.some((sys) => sys.documentIds?.includes(doc.id)) ||
+        db.contracts.some((c) => c.documentIds?.includes(doc.id));
+      return isLinked;
+    });
+  }
+
   app.post('/api/floor-plans/:id/image', upload.single('image'), (req, res) => {
     const fp = db.floorPlans.find((f) => f.id === req.params.id);
     if (!fp) {
@@ -1078,8 +1101,10 @@ async function startServer() {
       res.status(400).json({ error: 'Seleziona un file immagine o PDF' });
       return;
     }
+    const prevFile = fp.isUploadedFile ? extractUploadedFileName(fp.imageUrl) : null;
     fp.imageUrl = `/api/files/${encodeURIComponent(req.file.filename)}`;
     fp.isUploadedFile = true;
+    removeAutoFloorPlanDocIfUnused(prevFile);
     db.documents.unshift({
       id: newId('doc'),
       title: `Planimetria — ${fp.name}`,
@@ -1091,6 +1116,9 @@ async function startServer() {
       url: fp.imageUrl,
       uploadedAt: new Date().toISOString(),
     });
+    if (prevFile) {
+      cleanupOrphanFile(db, prevFile);
+    }
     saveDatabase(db);
     res.json({ floorPlan: fp, storage: getStorageStats() });
   });
@@ -1151,6 +1179,7 @@ async function startServer() {
 
     const fileName = removed.isUploadedFile ? extractUploadedFileName(removed.imageUrl) : null;
     if (fileName) {
+      removeAutoFloorPlanDocIfUnused(fileName);
       cleanupOrphanFile(db, fileName);
     }
     saveDatabase(db);
@@ -1565,7 +1594,7 @@ async function startServer() {
       return;
     }
     const task = db.maintenanceTasks[idx];
-    const completedDate = parsed.data.completedDate || new Date().toISOString().slice(0, 10);
+    const completedDate = parsed.data.completedDate || todayLocalISO();
     const maintainer = db.maintainers.find((m) => m.id === task.maintainerId);
     const log = {
       id: newId('log'),
@@ -1722,13 +1751,7 @@ async function startServer() {
 
   // Vehicles (automobili, proprietario, foto, scadenze tagliandi/revisioni/assicurazione, storico)
   function addMonthsToISODate(dateStr: string, months: number): string {
-    const base = new Date(`${dateStr}T12:00:00Z`);
-    if (Number.isNaN(base.getTime())) {
-      return new Date().toISOString().slice(0, 10);
-    }
-    const d = new Date(base);
-    d.setUTCMonth(d.getUTCMonth() + months);
-    return d.toISOString().slice(0, 10);
+    return addMonthsClampedISO(dateStr, months);
   }
 
   app.post('/api/vehicles', (req, res) => {
@@ -2028,7 +2051,7 @@ async function startServer() {
       res.status(400).json({ error: 'Dati completamento non validi' });
       return;
     }
-    const completedDate = parsed.data.completedDate || new Date().toISOString().slice(0, 10);
+    const completedDate = parsed.data.completedDate || todayLocalISO();
     const log = {
       id: newId('vlog'),
       deadlineId: deadline.id,
@@ -2492,7 +2515,7 @@ async function startServer() {
 
   // Backup export & import (Admin only)
   app.get('/api/backup/export', requireAdmin, (_req, res) => {
-    const dateStamp = new Date().toISOString().slice(0, 10);
+    const dateStamp = todayLocalISO();
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="home-deck-backup-${dateStamp}.json"`);
     res.send(JSON.stringify(db, null, 2));
@@ -2513,6 +2536,7 @@ async function startServer() {
       systems: Array.isArray(parsed.data.systems) ? parsed.data.systems : [],
       contracts: Array.isArray(parsed.data.contracts) ? parsed.data.contracts : [],
     };
+    syncOwnerNamesFromIds();
     saveDatabase(db);
     res.json({ db, storage: getStorageStats() });
   });

@@ -29,7 +29,7 @@ import type {
   HomeSystemType,
 } from '../types';
 import { api } from '../lib/api';
-import { formatDateIT, getTaskInfo, getWarrantyInfo, isSafeHref } from '../lib/format';
+import { formatDateIT, getTaskInfo, getWarrantyInfo, isSafeHref, todayISO } from '../lib/format';
 import { Modal } from './ui/Modal';
 import { EmptyState } from './ui/EmptyState';
 
@@ -270,7 +270,7 @@ export function SystemsView({
   const [photoForm, setPhotoForm] = useState({
     title: '',
     roomId: '',
-    takenDate: new Date().toISOString().slice(0, 10),
+    takenDate: todayISO(),
     notes: '',
   });
   const [lightboxPhoto, setLightboxPhoto] = useState<HomeSystemPhoto | null>(null);
@@ -439,7 +439,7 @@ export function SystemsView({
       await onRefresh();
       setPhotoModalOpen(false);
       setPhotoFile(null);
-      setPhotoForm({ title: '', roomId: '', takenDate: new Date().toISOString().slice(0, 10), notes: '' });
+      setPhotoForm({ title: '', roomId: '', takenDate: todayISO(), notes: '' });
       onToast('Foto caricata');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Errore caricamento foto', 'err');
