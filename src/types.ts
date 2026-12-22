@@ -85,6 +85,27 @@ export interface InventoryItem {
   updatedAt: string;
 }
 
+export type CatalogLookupKind = 'auto' | 'book' | 'music';
+
+export interface CatalogLookupResult {
+  id: string;
+  kind: 'book' | 'music';
+  source: 'Open Library' | 'MusicBrainz';
+  title: string;
+  subtitle?: string;
+  author?: string;
+  publisher?: string;
+  year?: string;
+  pages?: number;
+  format?: string;
+  genre?: string;
+  barcode?: string;
+  catalogNumber?: string;
+  country?: string;
+  trackCount?: number;
+  coverUrl?: string;
+}
+
 export type AssetCategory =
   | 'Elettrodomestico'
   | 'Impianto'
@@ -111,6 +132,8 @@ export interface AssetWarranty {
   createdAt: string;
 }
 
+export type MaintenanceType = 'ordinaria' | 'straordinaria';
+
 export type MaintenanceFrequency =
   | 'una-tantum'
   | 'mensile'
@@ -123,9 +146,11 @@ export interface MaintenanceTask {
   id: string;
   title: string;
   description?: string;
+  maintenanceType?: MaintenanceType;
   frequency: MaintenanceFrequency;
   nextDueDate: string; // YYYY-MM-DD
   lastCompletedDate?: string;
+  systemId?: string;
   assetId?: string;
   roomId?: string;
   maintainerId?: string;
@@ -138,6 +163,8 @@ export interface MaintenanceLog {
   id: string;
   taskId: string;
   taskTitle: string;
+  maintenanceType?: MaintenanceType;
+  systemId?: string;
   completedDate: string;
   costEur?: number;
   maintainerName?: string;
@@ -407,12 +434,56 @@ export interface StorageStats {
   dbSizeBytes: number;
   uploadsCount: number;
   uploadsSizeBytes: number;
+  vaultExists?: boolean;
+  vaultSizeBytes?: number;
 }
 
 export interface BootstrapResponse {
   db: DimoraDatabase;
   storage: StorageStats;
   users?: UserPublic[];
+}
+
+export type VaultAccountCategory =
+  | 'Router / Gateway'
+  | 'Switch / AP'
+  | 'Wi-Fi'
+  | 'Inverter / FV'
+  | 'Pompa di calore / Caldaia'
+  | 'Domotica / Hub'
+  | 'Allarme / Telecamere'
+  | 'Account cloud / App'
+  | 'Altro';
+
+export interface VaultEntryPublic {
+  id: string;
+  title: string;
+  category: VaultAccountCategory;
+  systemId?: string;
+  roomId?: string;
+  hostOrUrl?: string;
+  username?: string;
+  ssid?: string;
+  wifiSecurity?: 'WPA' | 'WEP' | 'nopass';
+  hasPassword: boolean;
+  hasPin: boolean;
+  hasSecretNotes: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VaultSecretPayload {
+  password?: string;
+  pin?: string;
+  secretNotes?: string;
+}
+
+export interface VaultStatusResponse {
+  initialized: boolean;
+  unlocked: boolean;
+  expiresAt: number | null;
+  entryCount: number;
+  entries: VaultEntryPublic[];
 }
 
 export interface NotificationConfigPublic {

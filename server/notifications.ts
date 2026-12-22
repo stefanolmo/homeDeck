@@ -414,6 +414,15 @@ export class NotificationStore {
     return Boolean(this.config.smtpHost && this.config.smtpUser && this.config.smtpPass);
   }
 
+  replaceConfigFromBackup(parsed: Partial<StoredNotificationConfig>): void {
+    this.config = {
+      ...DEFAULT_CONFIG,
+      ...parsed,
+      recipientUserIds: Array.isArray(parsed.recipientUserIds) ? parsed.recipientUserIds : [],
+    };
+    this.save();
+  }
+
   toPublic(): NotificationConfigPublic {
     return {
       enabled: this.config.enabled,

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
   CheckCircle2,
@@ -10,21 +10,45 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import type { DimoraDatabase, MaintenanceFrequency, MaintenanceTask } from '../types';
+import type { DimoraDatabase, MaintenanceFrequency, MaintenanceTask, MaintenanceType } from '../types';
 import { api } from '../lib/api';
-import { FREQUENCY_LABELS, formatCurrency, formatDateIT, getTaskInfo, todayISO } from '../lib/format';
+import {
+  FREQUENCY_LABELS,
+  MAINTENANCE_TYPE_LABELS,
+  formatCurrency,
+  formatDateIT,
+  getTaskInfo,
+  todayISO,
+} from '../lib/format';
 import { Modal } from './ui/Modal';
 import { EmptyState } from './ui/EmptyState';
 
 interface MaintenanceViewProps {
   db: DimoraDatabase;
+  initialSystemId?: string;
+  onOpenSystem?: (systemId: string) => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
-export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps) {
+export function MaintenanceView({
+  db,
+  initialSystemId,
+  onOpenSystem,
+  onRefresh,
+  onToast,
+}: MaintenanceViewProps) {
   const [tab, setTab] = useState<'list' | 'calendar' | 'history'>('list');
-  const [statusFilter, setStatusFilter] = useState<'tutte' | 'scaduta' | 'scadenza' | 'programmata'>('tutte');
+  const [statusFilter, setStatusFilter] = useState<'tutte' | 'scaduta' | 'scadenza' | 'programmata' | 'completata'>('tutte');
+  const [typeFilter, setTypeFilter] = useState<'tutte' | MaintenanceType>('tutte');
+  const [systemFilter, setSystemFilter] = useState<string>(initialSystemId || 'all');
+
+  useEffect(() => {
+    if (initialSystemId) {
+      setSystemFilter(initialSystemId);
+      setTab('list');
+    }
+  }, [initialSystemId]);
 
   const [calMonth, setCalMonth] = useState(() => {
     const d = new Date();
@@ -38,8 +62,10 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
   const [taskForm, setTaskForm] = useState({
     title: '',
     description: '',
+    maintenanceType: 'ordinaria' as MaintenanceType,
     frequency: 'annuale' as MaintenanceFrequency,
     nextDueDate: todayISO(),
+    systemId: '',
     assetId: '',
     roomId: '',
     maintainerId: '',
@@ -54,7 +80,9 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
     notes: '',
   });
 
+  const systems = db.systems || [];
   const roomMap = useMemo(() => new Map(db.rooms.map((r) => [r.id, r.name])), [db.rooms]);
+  const systemMap = useMemo(() => new Map(systems.map((s) => [s.id, s.name])), [systems]);
   const assetMap = useMemo(() => new Map(db.assets.map((a) => [a.id, a.name])), [db.assets]);
   const maintainerMap = useMemo(() => new Map(db.maintainers.map((m) => [m.id, m.companyName])), [db.maintainers]);
 
@@ -66,17 +94,32 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
     [db.maintenanceTasks],
   );
 
-  const filtered = enriched.filter(
-    ({ info }) => statusFilter === 'tutte' || info.status === statusFilter,
-  );
+  const filtered = enriched.filter(({ task, info }) => {
+    if (statusFilter !== 'tutte' && info.status !== statusFilter) return false;
+    const taskType: MaintenanceType = task.maintenanceType || 'ordinaria';
+    if (typeFilter !== 'tutte' && taskType !== typeFilter) return false;
+    if (systemFilter !== 'all' && task.systemId !== systemFilter) return false;
+    return true;
+  });
+
+  const filteredLogs = useMemo(() => {
+    return db.maintenanceLogs.filter((log) => {
+      const logType: MaintenanceType = log.maintenanceType || 'ordinaria';
+      if (typeFilter !== 'tutte' && logType !== typeFilter) return false;
+      if (systemFilter !== 'all' && log.systemId !== systemFilter) return false;
+      return true;
+    });
+  }, [db.maintenanceLogs, typeFilter, systemFilter]);
 
   const openNewTask = () => {
     setEditingTask(null);
     setTaskForm({
       title: '',
       description: '',
-      frequency: 'annuale',
+      maintenanceType: typeFilter === 'straordinaria' ? 'straordinaria' : 'ordinaria',
+      frequency: typeFilter === 'straordinaria' ? 'una-tantum' : 'annuale',
       nextDueDate: todayISO(),
+      systemId: systemFilter !== 'all' ? systemFilter : '',
       assetId: '',
       roomId: '',
       maintainerId: '',
@@ -91,8 +134,10 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
     setTaskForm({
       title: task.title,
       description: task.description || '',
+      maintenanceType: task.maintenanceType || 'ordinaria',
       frequency: task.frequency,
       nextDueDate: task.nextDueDate,
+      systemId: task.systemId || '',
       assetId: task.assetId || '',
       roomId: task.roomId || '',
       maintainerId: task.maintainerId || '',
@@ -115,22 +160,32 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
   const handleSaveTask = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const payload = {
+      const common = {
         title: taskForm.title.trim(),
         description: taskForm.description.trim() || undefined,
+        maintenanceType: taskForm.maintenanceType,
         frequency: taskForm.frequency,
         nextDueDate: taskForm.nextDueDate,
-        assetId: taskForm.assetId || undefined,
-        roomId: taskForm.roomId || undefined,
-        maintainerId: taskForm.maintainerId || undefined,
         estimatedCostEur: taskForm.estimatedCostEur !== '' ? Number(taskForm.estimatedCostEur) : undefined,
         priority: taskForm.priority,
       };
       if (editingTask) {
-        await api.updateTask(editingTask.id, payload);
+        await api.updateTask(editingTask.id, {
+          ...common,
+          systemId: taskForm.systemId || null,
+          assetId: taskForm.assetId || null,
+          roomId: taskForm.roomId || null,
+          maintainerId: taskForm.maintainerId || null,
+        });
         onToast('Attività aggiornata');
       } else {
-        await api.createTask(payload);
+        await api.createTask({
+          ...common,
+          systemId: taskForm.systemId || undefined,
+          assetId: taskForm.assetId || undefined,
+          roomId: taskForm.roomId || undefined,
+          maintainerId: taskForm.maintainerId || undefined,
+        });
         onToast('Manutenzione programmata');
       }
       await onRefresh();
@@ -151,8 +206,13 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
         notes: completeForm.notes.trim() || undefined,
       });
       await onRefresh();
+      const isOneOff = completeModalTask.frequency === 'una-tantum';
       setCompleteModalTask(null);
-      onToast('Intervento registrato e prossima scadenza aggiornata');
+      onToast(
+        isOneOff
+          ? 'Intervento registrato nello storico e completato'
+          : 'Intervento registrato e prossima scadenza aggiornata',
+      );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Errore registrazione intervento', 'err');
     }
@@ -237,45 +297,94 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
 
       {tab === 'list' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            {(
-              [
-                ['tutte', 'Tutte'],
-                ['scaduta', 'Scadute'],
-                ['scadenza', 'In scadenza (30 gg)'],
-                ['programmata', 'Programmate'],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setStatusFilter(k)}
-                className={`px-3 py-1.5 rounded-md font-medium border transition-colors whitespace-nowrap ${
-                  statusFilter === k
-                    ? 'ui-accent-btn border-transparent'
-                    : 'bg-[var(--surface)] ui-muted ui-border hover:text-[var(--ink)]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  ['tutte', 'Tutte'],
+                  ['scaduta', 'Scadute'],
+                  ['scadenza', 'In scadenza (30 gg)'],
+                  ['programmata', 'Programmate'],
+                  ['completata', 'Completate'],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setStatusFilter(k)}
+                  className={`px-3 py-1.5 rounded-md font-medium border transition-colors whitespace-nowrap ${
+                    statusFilter === k
+                      ? 'ui-accent-btn border-transparent'
+                      : 'bg-[var(--surface)] ui-muted ui-border hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  ['tutte', 'Tutti i tipi'],
+                  ['ordinaria', 'Ordinarie'],
+                  ['straordinaria', 'Straordinarie'],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setTypeFilter(k)}
+                  className={`px-3 py-1.5 rounded-md font-medium border transition-colors whitespace-nowrap ${
+                    typeFilter === k
+                      ? 'ui-accent-soft border-[var(--accent)]/40 font-semibold'
+                      : 'bg-[var(--surface)] ui-muted ui-border hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+
+              {systems.length > 0 && (
+                <select
+                  aria-label="Filtra per impianto"
+                  value={systemFilter}
+                  onChange={(e) => setSystemFilter(e.target.value)}
+                  className="px-3 py-1.5 text-xs border ui-border rounded-md bg-[var(--surface)] ui-ink"
+                >
+                  <option value="all">Tutti gli impianti</option>
+                  {systems.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
           </div>
 
           {filtered.length === 0 ? (
             <EmptyState
               icon={<CalendarDays className="w-8 h-8" />}
               title="Nessuna manutenzione in questa vista"
-              description="Pianifica revisioni periodiche come caldaia, filtri clima, quadro elettrico o pulizia elettrodomestici."
+              description="Pianifica revisioni periodiche o interventi straordinari una tantum (caldaia, fotovoltaico, tetto, filtri, impianti)."
               actionLabel="Aggiungi scadenza"
               onAction={openNewTask}
             />
           ) : (
             <div className="ui-surface border rounded-xl overflow-hidden divide-y ui-divider">
-              {filtered.map(({ task, info }) => (
+              {filtered.map(({ task, info }) => {
+                const isExtra = task.maintenanceType === 'straordinaria';
+                return (
                 <div key={task.id} className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:ui-surface-muted transition-colors">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <h3 className="text-sm font-semibold ui-ink">{task.title}</h3>
+                      {isExtra && (
+                        <span className="text-xs font-semibold ui-warn">
+                          Straordinaria
+                        </span>
+                      )}
                       <span
                         className={`text-xs font-medium tabular-nums ${
                           info.status === 'scaduta'
@@ -299,9 +408,31 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                       <p className="mt-1 text-xs ui-muted">{task.description}</p>
                     )}
                     <p className="mt-1.5 text-xs ui-subtle flex flex-wrap items-center gap-1.5 tabular-nums">
+                      <span>{MAINTENANCE_TYPE_LABELS[task.maintenanceType || 'ordinaria']}</span>
+                      <span aria-hidden="true">·</span>
                       <span>Cadenza: {FREQUENCY_LABELS[task.frequency]}</span>
                       <span aria-hidden="true">·</span>
-                      <span>Prossima: {formatDateIT(task.nextDueDate)}</span>
+                      <span>
+                        {task.frequency === 'una-tantum'
+                          ? `Data prevista: ${formatDateIT(task.nextDueDate)}`
+                          : `Prossima: ${formatDateIT(task.nextDueDate)}`}
+                      </span>
+                      {task.systemId && systemMap.has(task.systemId) && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          {onOpenSystem ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenSystem(task.systemId!)}
+                              className="ui-accent-text hover:underline"
+                            >
+                              {systemMap.get(task.systemId)}
+                            </button>
+                          ) : (
+                            <span>{systemMap.get(task.systemId)}</span>
+                          )}
+                        </>
+                      )}
                       {task.roomId && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -356,7 +487,8 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -452,41 +584,103 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
       )}
 
       {tab === 'history' && (
-        <div className="ui-surface border rounded-xl overflow-hidden">
-          {db.maintenanceLogs.length === 0 ? (
-            <div className="p-10 text-center text-sm ui-subtle">
-              Nessun intervento completato registrato.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b ui-border ui-surface-muted">
-                    <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Data</th>
-                    <th className="py-3 px-4 text-xs font-semibold ui-muted">Intervento</th>
-                    <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Eseguito da</th>
-                    <th className="py-3 px-4 text-xs font-semibold ui-muted text-right whitespace-nowrap">Costo</th>
-                    <th className="py-3 px-4 text-xs font-semibold ui-muted">Note</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y ui-divider">
-                  {db.maintenanceLogs.map((log) => (
-                    <tr key={log.id}>
-                      <td className="py-3 px-4 text-sm ui-muted whitespace-nowrap tabular-nums">
-                        {formatDateIT(log.completedDate)}
-                      </td>
-                      <td className="py-3 px-4 text-sm font-medium ui-ink">{log.taskTitle}</td>
-                      <td className="py-3 px-4 text-sm ui-muted whitespace-nowrap">{log.maintainerName || '—'}</td>
-                      <td className="py-3 px-4 text-sm font-mono tabular-nums text-right ui-ink">
-                        {formatCurrency(log.costEur, db.settings.currency)}
-                      </td>
-                      <td className="py-3 px-4 text-xs ui-subtle max-w-xs">{log.notes || '—'}</td>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+            {(
+              [
+                ['tutte', 'Tutti i tipi'],
+                ['ordinaria', 'Ordinarie'],
+                ['straordinaria', 'Straordinarie'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTypeFilter(k)}
+                className={`px-3 py-1.5 rounded-md font-medium border transition-colors whitespace-nowrap ${
+                  typeFilter === k
+                    ? 'ui-accent-soft border-[var(--accent)]/40 font-semibold'
+                    : 'bg-[var(--surface)] ui-muted ui-border hover:text-[var(--ink)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            {systems.length > 0 && (
+              <select
+                aria-label="Filtra storico per impianto"
+                value={systemFilter}
+                onChange={(e) => setSystemFilter(e.target.value)}
+                className="px-3 py-1.5 text-xs border ui-border rounded-md bg-[var(--surface)] ui-ink"
+              >
+                <option value="all">Tutti gli impianti</option>
+                {systems.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="ui-surface border rounded-xl overflow-hidden">
+            {filteredLogs.length === 0 ? (
+              <div className="p-10 text-center text-sm ui-subtle">
+                Nessun intervento completato per i filtri selezionati.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b ui-border ui-surface-muted">
+                      <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Data</th>
+                      <th className="py-3 px-4 text-xs font-semibold ui-muted">Intervento</th>
+                      <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Tipo</th>
+                      <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Impianto</th>
+                      <th className="py-3 px-4 text-xs font-semibold ui-muted whitespace-nowrap">Eseguito da</th>
+                      <th className="py-3 px-4 text-xs font-semibold ui-muted text-right whitespace-nowrap">Costo</th>
+                      <th className="py-3 px-4 text-xs font-semibold ui-muted">Note</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </thead>
+                  <tbody className="divide-y ui-divider">
+                    {filteredLogs.map((log) => (
+                      <tr key={log.id}>
+                        <td className="py-3 px-4 text-sm ui-muted whitespace-nowrap tabular-nums">
+                          {formatDateIT(log.completedDate)}
+                        </td>
+                        <td className="py-3 px-4 text-sm font-medium ui-ink">{log.taskTitle}</td>
+                        <td className={`py-3 px-4 text-xs whitespace-nowrap ${log.maintenanceType === 'straordinaria' ? 'font-semibold ui-warn' : 'ui-subtle'}`}>
+                          {MAINTENANCE_TYPE_LABELS[log.maintenanceType || 'ordinaria']}
+                        </td>
+                        <td className="py-3 px-4 text-xs ui-muted whitespace-nowrap">
+                          {log.systemId && systemMap.has(log.systemId) ? (
+                            onOpenSystem ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenSystem(log.systemId!)}
+                                className="ui-accent-text hover:underline"
+                              >
+                                {systemMap.get(log.systemId)}
+                              </button>
+                            ) : (
+                              systemMap.get(log.systemId)
+                            )
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-sm ui-muted whitespace-nowrap">{log.maintainerName || '—'}</td>
+                        <td className="py-3 px-4 text-sm font-mono tabular-nums text-right ui-ink">
+                          {formatCurrency(log.costEur, db.settings.currency)}
+                        </td>
+                        <td className="py-3 px-4 text-xs ui-subtle max-w-xs">{log.notes || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -509,7 +703,18 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
               className="w-full px-3 py-2 text-sm border ui-border rounded-md"
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-medium ui-muted mb-1">Tipo intervento</label>
+              <select
+                value={taskForm.maintenanceType}
+                onChange={(e) => setTaskForm({ ...taskForm, maintenanceType: e.target.value as MaintenanceType })}
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)]"
+              >
+                <option value="ordinaria">Ordinaria</option>
+                <option value="straordinaria">Straordinaria</option>
+              </select>
+            </div>
             <div>
               <label className="block text-xs font-medium ui-muted mb-1">Frequenza</label>
               <select
@@ -521,7 +726,9 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium ui-muted mb-1">Prossima scadenza *</label>
+              <label className="block text-xs font-medium ui-muted mb-1">
+                {taskForm.frequency === 'una-tantum' ? 'Data prevista *' : 'Prossima scadenza *'}
+              </label>
               <input
                 type="date"
                 required
@@ -541,8 +748,21 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
                 className="w-full px-3 py-2 text-sm border ui-border rounded-md font-mono"
               />
             </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-medium ui-muted mb-1">Impianto / Apparato</label>
+              <label className="block text-xs font-medium ui-muted mb-1">Impianto</label>
+              <select
+                value={taskForm.systemId}
+                onChange={(e) => setTaskForm({ ...taskForm, systemId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border ui-border rounded-md bg-[var(--surface)]"
+              >
+                <option value="">Nessuno</option>
+                {systems.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium ui-muted mb-1">Apparato / Garanzia</label>
               <select
                 value={taskForm.assetId}
                 onChange={(e) => setTaskForm({ ...taskForm, assetId: e.target.value })}
@@ -602,7 +822,9 @@ export function MaintenanceView({ db, onRefresh, onToast }: MaintenanceViewProps
         title="Registra intervento eseguito"
         subtitle={
           completeModalTask
-            ? `${completeModalTask.title} · La prossima scadenza verrà ricalcolata automaticamente (${FREQUENCY_LABELS[completeModalTask.frequency]}).`
+            ? completeModalTask.frequency === 'una-tantum'
+              ? `${completeModalTask.title} · Intervento una tantum: verrà salvato nello storico e segnato come completato.`
+              : `${completeModalTask.title} · La prossima scadenza verrà ricalcolata automaticamente (${FREQUENCY_LABELS[completeModalTask.frequency]}).`
             : ''
         }
         width="md"

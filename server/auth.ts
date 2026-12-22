@@ -245,6 +245,41 @@ export class AuthStore {
     this.savePasswordResets();
   }
 
+  replaceUsersFromBackup(rawUsers: StoredUser[]): void {
+    if (!Array.isArray(rawUsers) || rawUsers.length === 0) {
+      throw new Error('File users.json nel backup vuoto o non valido.');
+    }
+    const adminCount = rawUsers.filter((u) => u.role === 'admin').length;
+    if (adminCount === 0) {
+      throw new Error('File users.json nel backup privo di amministratori.');
+    }
+    const seenIds = new Set<string>();
+    const seenEmails = new Set<string>();
+    const normalized: StoredUser[] = rawUsers.map((u) => {
+      const emailNorm = u.email.trim().toLowerCase();
+      if (seenIds.has(u.id) || seenEmails.has(emailNorm)) {
+        throw new Error('File users.json nel backup contiene utenti duplicati.');
+      }
+      seenIds.add(u.id);
+      seenEmails.add(emailNorm);
+      return {
+        id: u.id,
+        name: u.name.trim(),
+        lastName: u.lastName?.trim() || undefined,
+        email: emailNorm,
+        role: u.role,
+        passwordHash: u.passwordHash,
+        createdAt: u.createdAt,
+      };
+    });
+    this.users = normalized;
+    this.sessions = [];
+    this.passwordResets = [];
+    this.saveUsers();
+    this.saveSessions();
+    this.savePasswordResets();
+  }
+
   createSession(userId: string): string {
     const rawToken = crypto.randomBytes(32).toString('hex');
     const now = Date.now();

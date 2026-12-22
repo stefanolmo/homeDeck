@@ -4,6 +4,7 @@ import {
   Car,
   FileText,
   Home,
+  KeyRound,
   Layers,
   LogOut,
   Map as MapIcon,
@@ -27,6 +28,7 @@ import { FloorPlanView } from './components/FloorPlanView';
 import { InventoriesView } from './components/InventoriesView';
 import { WarrantiesView } from './components/WarrantiesView';
 import { SystemsView } from './components/SystemsView';
+import { VaultView } from './components/VaultView';
 import { VehiclesView } from './components/VehiclesView';
 import { ContractsView } from './components/ContractsView';
 import { MaintenanceView } from './components/MaintenanceView';
@@ -44,6 +46,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; Icon: typeof Home }> = [
   { id: 'inventories', label: 'Inventari', Icon: Layers },
   { id: 'warranties', label: 'Garanzie e apparati', Icon: ShieldCheck },
   { id: 'systems', label: 'Impianti', Icon: Zap },
+  { id: 'vault', label: 'Accessi e dispositivi', Icon: KeyRound },
   { id: 'vehicles', label: 'Automobili', Icon: Car },
   { id: 'contracts', label: 'Contratti e utenze', Icon: ReceiptText },
   { id: 'maintenance', label: 'Manutenzioni', Icon: CalendarClock },
@@ -59,6 +62,7 @@ const SECTION_META: Record<NavSection, { title: string; subtitle: string }> = {
   inventories: { title: 'Inventari', subtitle: 'Gestisci collezioni e oggetti di casa con campi e immagini su misura.' },
   warranties: { title: 'Garanzie ed elettrodomestici', subtitle: 'Monitoraggio scadenze, seriali, fornitori e manuali di impianti e apparati.' },
   systems: { title: 'Impianti di casa', subtitle: 'Elettrico, idraulico, pavimento radiante e fotovoltaico: mappe tecniche, foto di cantiere ed emergenze.' },
+  vault: { title: 'Accessi e dispositivi', subtitle: 'Cassaforte cifrata con Master Password per router, switch, Wi-Fi, inverter e pompa di calore collegati agli impianti.' },
   vehicles: { title: 'Automobili', subtitle: 'Dati auto, foto, proprietario, tagliandi, revisioni, assicurazione e storico interventi.' },
   contracts: { title: 'Contratti e utenze', subtitle: 'Luce, gas, acqua, internet, mutuo, tasse e assicurazione casa: costi, scadenze, preavvisi e storico pagamenti.' },
   maintenance: { title: 'Scheduler manutenzioni', subtitle: 'Scadenzario periodico con vista calendario e storico interventi.' },
@@ -111,6 +115,7 @@ export default function App() {
     vehicleId?: string;
     systemId?: string;
     contractId?: string;
+    vaultEntryId?: string;
   }>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -238,6 +243,7 @@ export default function App() {
       vehicleId?: string;
       systemId?: string;
       contractId?: string;
+      vaultEntryId?: string;
     },
   ) => {
     setSection(next);
@@ -447,6 +453,12 @@ export default function App() {
         passwordResetEnabled={passwordResetEnabled}
         initialResetToken={pendingResetToken}
         onResetTokenConsumed={() => setPendingResetToken(null)}
+        onBackupRestored={(hasUsers) => {
+          if (hasUsers) {
+            setAuthState('login');
+          }
+          void checkAuth();
+        }}
         onToggleTheme={toggleTheme}
         onAuthenticated={handleAuthenticated}
       />
@@ -488,7 +500,7 @@ export default function App() {
   }
 
   const visibleNavItems = NAV_ITEMS.filter(
-    (item) => item.id !== 'docker' || currentUser.role === 'admin',
+    (item) => (item.id !== 'docker' && item.id !== 'vault') || currentUser.role === 'admin',
   );
 
   const sidebarContent = (
@@ -703,9 +715,23 @@ export default function App() {
           {section === 'systems' && (
             <SystemsView
               db={db}
+              isAdmin={currentUser.role === 'admin'}
               initialSystemId={navPayload.systemId}
               onNavigateSection={(target) => handleNavigate(target)}
+              onOpenVault={(systemId, entryId) =>
+                handleNavigate('vault', { systemId, vaultEntryId: entryId })
+              }
+              onOpenMaintenance={(systemId) => handleNavigate('maintenance', { systemId })}
               onRefresh={refresh}
+              onToast={showToast}
+            />
+          )}
+          {section === 'vault' && currentUser.role === 'admin' && (
+            <VaultView
+              db={db}
+              initialSystemId={navPayload.systemId}
+              initialEntryId={navPayload.vaultEntryId}
+              onOpenSystem={(systemId) => handleNavigate('systems', { systemId })}
               onToast={showToast}
             />
           )}
@@ -729,7 +755,13 @@ export default function App() {
             />
           )}
           {section === 'maintenance' && (
-            <MaintenanceView db={db} onRefresh={refresh} onToast={showToast} />
+            <MaintenanceView
+              db={db}
+              initialSystemId={navPayload.systemId}
+              onOpenSystem={(systemId) => handleNavigate('systems', { systemId })}
+              onRefresh={refresh}
+              onToast={showToast}
+            />
           )}
           {section === 'maintainers' && (
             <MaintainersView db={db} onRefresh={refresh} onToast={showToast} />
@@ -753,6 +785,13 @@ export default function App() {
             <SettingsDockerView
               storage={storage}
               onRefresh={refresh}
+              onReloginRequired={() => {
+                setCurrentUser(null);
+                setDb(null);
+                setStorage(null);
+                setUsers([]);
+                setAuthState('login');
+              }}
               onToast={showToast}
             />
           )}

@@ -1,6 +1,8 @@
 import type {
   AssetWarranty,
   BootstrapResponse,
+  CatalogLookupKind,
+  CatalogLookupResult,
   CustomCollection,
   DimoraDatabase,
   FloorPlan,
@@ -27,6 +29,10 @@ import type {
   NotificationStatusResponse,
   UserPublic,
   UserRole,
+  VaultAccountCategory,
+  VaultEntryPublic,
+  VaultSecretPayload,
+  VaultStatusResponse,
   Vehicle,
   VehicleDeadline,
   VehicleDeadlineCategory,
@@ -224,10 +230,39 @@ export const api = {
   // Inventory items
   createItem: (payload: Omit<InventoryItem, 'id' | 'createdAt' | 'updatedAt'>) =>
     request<InventoryItem>('/api/items', { method: 'POST', body: JSON.stringify(payload) }),
-  updateItem: (id: string, payload: Partial<Omit<InventoryItem, 'id' | 'createdAt' | 'updatedAt'>>) =>
+  updateItem: (
+    id: string,
+    payload: Partial<Omit<InventoryItem, 'id' | 'createdAt' | 'updatedAt' | 'imageUrl'>> & {
+      imageUrl?: string | null;
+    },
+  ) =>
     request<InventoryItem>(`/api/items/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteItem: (id: string) =>
     request<{ ok: boolean }>(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  uploadItemImage: (id: string, formData: FormData) =>
+    request<InventoryItem>(`/api/items/${encodeURIComponent(id)}/image`, {
+      method: 'POST',
+      body: formData,
+    }),
+  deleteItemImage: (id: string) =>
+    request<InventoryItem>(`/api/items/${encodeURIComponent(id)}/image`, {
+      method: 'DELETE',
+    }),
+
+  // Keyless barcode & text catalog lookup (Open Library + MusicBrainz)
+  lookupBarcode: (code: string, kind: CatalogLookupKind = 'auto') =>
+    request<{ barcode: string; results: CatalogLookupResult[] }>(
+      `/api/lookup/barcode/${encodeURIComponent(code)}?kind=${encodeURIComponent(kind)}`,
+    ),
+  lookupSearch: (query: string, kind: 'book' | 'music') =>
+    request<{ results: CatalogLookupResult[] }>(
+      `/api/lookup/search?kind=${encodeURIComponent(kind)}&q=${encodeURIComponent(query)}`,
+    ),
+  saveCatalogCover: (coverUrl: string) =>
+    request<{ imageUrl: string | null }>('/api/lookup/save-cover', {
+      method: 'POST',
+      body: JSON.stringify({ coverUrl }),
+    }),
 
   // Assets & Warranties
   createAsset: (payload: Omit<AssetWarranty, 'id' | 'createdAt'>) =>
@@ -240,7 +275,17 @@ export const api = {
   // Maintenance
   createTask: (payload: Omit<MaintenanceTask, 'id' | 'createdAt'>) =>
     request<MaintenanceTask>('/api/maintenance', { method: 'POST', body: JSON.stringify(payload) }),
-  updateTask: (id: string, payload: Partial<Omit<MaintenanceTask, 'id' | 'createdAt'>>) =>
+  updateTask: (
+    id: string,
+    payload: Partial<
+      Omit<MaintenanceTask, 'id' | 'createdAt' | 'systemId' | 'assetId' | 'roomId' | 'maintainerId'>
+    > & {
+      systemId?: string | null;
+      assetId?: string | null;
+      roomId?: string | null;
+      maintainerId?: string | null;
+    },
+  ) =>
     request<MaintenanceTask>(`/api/maintenance/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -298,6 +343,70 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  exportFullBackup: async (): Promise<void> => {
+    const headers = new Headers({ 'X-Requested-With': 'HomeDeck' });
+    if (memoryToken) headers.set('Authorization', `Bearer ${memoryToken}`);
+    const res = await fetch('/api/backup/export-full', { credentials: 'same-origin', headers });
+    if (!res.ok) {
+      let msg = 'Impossibile creare il backup completo';
+      try {
+        const data = await res.json();
+        if (data?.error) msg = String(data.error);
+      } catch {
+        // ignore parse failure
+      }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const now = new Date();
+    const dateStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    a.download = `home-deck-backup-completo-${dateStamp}.tar.gz`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  importFullBackup: async (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const data = await request<{
+      ok: boolean;
+      restoredUploads: number;
+      restoredUsers: boolean;
+      restoredNotifications: boolean;
+      reloginRequired: boolean;
+      token?: string;
+      storage: StorageStats;
+    }>('/api/backup/import-full', {
+      method: 'POST',
+      body: formData,
+    });
+    if (data.reloginRequired) {
+      setAuthToken(null);
+    } else if (data.token) {
+      setAuthToken(data.token);
+    }
+    return data;
+  },
+  restoreInitialBackup: async (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return request<{
+      ok: boolean;
+      hasUsers: boolean;
+      restoredUploads: number;
+      restoredUsers: boolean;
+      restoredNotifications: boolean;
+      message: string;
+    }>('/api/backup/restore-initial', {
+      method: 'POST',
+      body: formData,
+      skipAuthRedirect: true,
+    });
+  },
 
   // Vehicles
   createVehicle: (payload: {
@@ -591,4 +700,75 @@ export const api = {
       '/api/notifications/send-now',
       { method: 'POST' },
     ),
+
+  // Encrypted Device Accounts Vault (Admin only)
+  vaultStatus: () => request<VaultStatusResponse>('/api/vault/status'),
+  vaultSetup: (masterPassword: string) =>
+    request<{ ok: boolean; unlocked: boolean; expiresAt: number }>('/api/vault/setup', {
+      method: 'POST',
+      body: JSON.stringify({ masterPassword }),
+    }),
+  vaultUnlock: (masterPassword: string) =>
+    request<{ ok: boolean; unlocked: boolean; expiresAt: number }>('/api/vault/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ masterPassword }),
+    }),
+  vaultLock: () =>
+    request<{ ok: boolean; unlocked: boolean; expiresAt: null }>('/api/vault/lock', {
+      method: 'POST',
+    }),
+  vaultChangeMasterPassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean; expiresAt: number }>('/api/vault/change-master-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  createVaultEntry: (payload: {
+    title: string;
+    category: VaultAccountCategory;
+    systemId?: string;
+    roomId?: string;
+    hostOrUrl?: string;
+    username?: string;
+    ssid?: string;
+    wifiSecurity?: 'WPA' | 'WEP' | 'nopass';
+    password?: string;
+    pin?: string;
+    secretNotes?: string;
+  }) =>
+    request<{ entry: VaultEntryPublic }>('/api/vault/entries', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateVaultEntry: (
+    id: string,
+    payload: {
+      title?: string;
+      category?: VaultAccountCategory;
+      systemId?: string | null;
+      roomId?: string | null;
+      hostOrUrl?: string | null;
+      username?: string | null;
+      ssid?: string | null;
+      wifiSecurity?: 'WPA' | 'WEP' | 'nopass';
+      password?: string;
+      clearPassword?: boolean;
+      pin?: string;
+      clearPin?: boolean;
+      secretNotes?: string;
+      clearSecretNotes?: boolean;
+    },
+  ) =>
+    request<{ entry: VaultEntryPublic }>(`/api/vault/entries/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  revealVaultEntry: (id: string) =>
+    request<{ entry: VaultEntryPublic; secrets: VaultSecretPayload; expiresAt: number }>(
+      `/api/vault/entries/${encodeURIComponent(id)}/reveal`,
+      { method: 'POST' },
+    ),
+  deleteVaultEntry: (id: string) =>
+    request<{ ok: boolean }>(`/api/vault/entries/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 };

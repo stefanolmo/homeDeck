@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   ImagePlus,
+  KeyRound,
   Link2,
   Network,
   Pencil,
@@ -27,9 +28,18 @@ import type {
   HomeSystemMapRow,
   HomeSystemPhoto,
   HomeSystemType,
+  VaultEntryPublic,
 } from '../types';
 import { api } from '../lib/api';
-import { formatDateIT, getTaskInfo, getWarrantyInfo, isSafeHref, todayISO } from '../lib/format';
+import {
+  FREQUENCY_LABELS,
+  MAINTENANCE_TYPE_LABELS,
+  formatDateIT,
+  getTaskInfo,
+  getWarrantyInfo,
+  isSafeHref,
+  todayISO,
+} from '../lib/format';
 import { Modal } from './ui/Modal';
 import { EmptyState } from './ui/EmptyState';
 
@@ -194,16 +204,22 @@ const SYSTEM_META: Record<
 
 interface SystemsViewProps {
   db: DimoraDatabase;
+  isAdmin?: boolean;
   initialSystemId?: string;
   onNavigateSection: (section: 'warranties' | 'maintenance' | 'maintainers' | 'documents') => void;
+  onOpenVault?: (systemId?: string, entryId?: string) => void;
+  onOpenMaintenance?: (systemId: string) => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
 export function SystemsView({
   db,
+  isAdmin = false,
   initialSystemId,
   onNavigateSection,
+  onOpenVault,
+  onOpenMaintenance,
   onRefresh,
   onToast,
 }: SystemsViewProps) {
@@ -213,12 +229,32 @@ export function SystemsView({
   const [detailTab, setDetailTab] = useState<'overview' | 'photos' | 'docs'>('overview');
   const [mapQuery, setMapQuery] = useState('');
   const [photoRoomFilter, setPhotoRoomFilter] = useState('all');
+  const [vaultEntries, setVaultEntries] = useState<VaultEntryPublic[]>([]);
 
   useEffect(() => {
     if (initialSystemId && systems.some((s) => s.id === initialSystemId)) {
       setSelectedId(initialSystemId);
     }
   }, [initialSystemId, systems]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setVaultEntries([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .vaultStatus()
+      .then((res) => {
+        if (!cancelled) setVaultEntries(res.entries || []);
+      })
+      .catch(() => {
+        // non-blocking metadata fetch
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, selectedId]);
 
   const roomMap = useMemo(() => new Map(db.rooms.map((r) => [r.id, r.name])), [db.rooms]);
   const maintainerMap = useMemo(() => new Map(db.maintainers.map((m) => [m.id, m])), [db.maintainers]);
@@ -526,7 +562,9 @@ export function SystemsView({
   const relatedTasks = useMemo(() => {
     if (!selectedSystem) return [];
     const idSet = new Set(selectedSystem.assetIds || []);
-    return db.maintenanceTasks.filter((t) => t.assetId && idSet.has(t.assetId));
+    return db.maintenanceTasks.filter(
+      (t) => t.systemId === selectedSystem.id || (t.assetId && idSet.has(t.assetId)),
+    );
   }, [selectedSystem, db.maintenanceTasks]);
 
   const sysMeta = selectedSystem ? SYSTEM_META[selectedSystem.type] : null;
@@ -781,6 +819,59 @@ export function SystemsView({
                 )}
               </section>
 
+              {/* Linked Device Accounts (from Master Password Vault, Admin only) */}
+              {isAdmin && (() => {
+                const linkedAccounts = vaultEntries.filter((v) => v.systemId === selectedSystem.id);
+                return (
+                  <section className="ui-surface border rounded-xl overflow-hidden">
+                    <div className="px-6 py-4 border-b ui-border flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-base font-medium ui-ink">Account e accessi collegati</h3>
+                        <p className="text-xs ui-subtle mt-0.5">
+                          Elenco dei dispositivi associati (password, PIN e QR Wi-Fi protetti nella cassaforte cifrata).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenVault?.(selectedSystem.id)}
+                        className="px-3 py-1.5 text-xs font-medium ui-muted border ui-border ui-row-hover rounded-md inline-flex items-center gap-1.5"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Gestisci in Accessi
+                      </button>
+                    </div>
+
+                    {linkedAccounts.length === 0 ? (
+                      <p className="p-6 text-sm ui-subtle text-center">
+                        Nessun account collegato a questo impianto (es. router, switch, Wi-Fi, inverter, pompa di calore).
+                      </p>
+                    ) : (
+                      <div className="divide-y ui-divider">
+                        {linkedAccounts.map((acc) => (
+                          <div key={acc.id} className="px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium ui-ink">{acc.title}</p>
+                              <p className="text-xs ui-subtle font-mono truncate">
+                                {[acc.category, acc.ssid ? `SSID ${acc.ssid}` : '', acc.hostOrUrl || '', acc.username ? `utente ${acc.username}` : '']
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onOpenVault?.(selectedSystem.id, acc.id)}
+                              className="text-xs font-medium ui-accent-text hover:underline shrink-0"
+                            >
+                              Apri in cassaforte →
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })()}
+
               {/* Linked Assets (from Warranties) */}
               <section className="ui-surface border rounded-xl overflow-hidden">
                 <div className="px-6 py-4 border-b ui-border flex flex-wrap items-center justify-between gap-3">
@@ -843,6 +934,59 @@ export function SystemsView({
                   </div>
                 )}
               </section>
+
+              {/* Linked Device Accounts (from Master Password Vault, Admin only) */}
+              {isAdmin && (() => {
+                const linkedAccounts = vaultEntries.filter((v) => v.systemId === selectedSystem.id);
+                return (
+                  <section className="ui-surface border rounded-xl overflow-hidden">
+                    <div className="px-6 py-4 border-b ui-border flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-base font-medium ui-ink">Account e accessi collegati</h3>
+                        <p className="text-xs ui-subtle mt-0.5">
+                          Elenco dei dispositivi associati (password, PIN e QR Wi-Fi protetti nella cassaforte cifrata).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenVault?.(selectedSystem.id)}
+                        className="px-3 py-1.5 text-xs font-medium ui-muted border ui-border ui-row-hover rounded-md inline-flex items-center gap-1.5"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Gestisci in Accessi
+                      </button>
+                    </div>
+
+                    {linkedAccounts.length === 0 ? (
+                      <p className="p-6 text-sm ui-subtle text-center">
+                        Nessun account collegato a questo impianto (es. router, switch, Wi-Fi, inverter, pompa di calore).
+                      </p>
+                    ) : (
+                      <div className="divide-y ui-divider">
+                        {linkedAccounts.map((acc) => (
+                          <div key={acc.id} className="px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium ui-ink">{acc.title}</p>
+                              <p className="text-xs ui-subtle font-mono truncate">
+                                {[acc.category, acc.ssid ? `SSID ${acc.ssid}` : '', acc.hostOrUrl || '', acc.username ? `utente ${acc.username}` : '']
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onOpenVault?.(selectedSystem.id, acc.id)}
+                              className="text-xs font-medium ui-accent-text hover:underline shrink-0"
+                            >
+                              Apri in cassaforte →
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })()}
 
               {selectedSystem.notes && (
                 <section className="ui-surface border rounded-xl p-6">
@@ -990,12 +1134,16 @@ export function SystemsView({
                   <div>
                     <h3 className="text-base font-medium ui-ink">Manutenzioni correlate</h3>
                     <p className="text-xs ui-subtle mt-0.5">
-                      Mostrate automaticamente dagli apparati collegati.
+                      Collegate direttamente a questo impianto o agli apparati associati.
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => onNavigateSection('maintenance')}
+                    onClick={() =>
+                      onOpenMaintenance
+                        ? onOpenMaintenance(selectedSystem.id)
+                        : onNavigateSection('maintenance')
+                    }
                     className="text-xs font-medium ui-accent-text hover:underline shrink-0"
                   >
                     Apri scheduler →
@@ -1004,18 +1152,26 @@ export function SystemsView({
 
                 {relatedTasks.length === 0 ? (
                   <p className="p-6 text-sm ui-subtle text-center">
-                    Nessuna manutenzione collegata agli apparati di questo impianto.
+                    Nessuna manutenzione collegata a questo impianto o ai suoi apparati.
                   </p>
                 ) : (
                   <div className="divide-y ui-divider">
                     {relatedTasks.map((t) => {
                       const info = getTaskInfo(t, 30);
+                      const isExtra = t.maintenanceType === 'straordinaria';
                       return (
                         <div key={t.id} className="px-6 py-3.5 flex items-center justify-between gap-3">
                           <div className="min-w-0">
-                            <p className="text-sm font-medium ui-ink truncate">{t.title}</p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-medium ui-ink truncate">{t.title}</p>
+                              {isExtra && (
+                                <span className="text-xs font-semibold ui-warn">
+                                  Straordinaria
+                                </span>
+                              )}
+                            </div>
                             <p className="text-xs ui-subtle font-mono">
-                              Scadenza: {formatDateIT(t.nextDueDate)}
+                              {MAINTENANCE_TYPE_LABELS[t.maintenanceType || 'ordinaria']} · {FREQUENCY_LABELS[t.frequency]} · {t.frequency === 'una-tantum' ? 'Data' : 'Scadenza'}: {formatDateIT(t.nextDueDate)}
                             </p>
                           </div>
                           <span
@@ -1024,7 +1180,9 @@ export function SystemsView({
                                 ? 'ui-danger font-semibold'
                                 : info.status === 'scadenza'
                                   ? 'text-amber-700 dark:text-amber-400 font-semibold'
-                                  : 'ui-subtle'
+                                  : info.status === 'completata'
+                                    ? 'ui-ok font-medium'
+                                    : 'ui-subtle'
                             }`}
                           >
                             {info.label}

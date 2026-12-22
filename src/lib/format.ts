@@ -1,4 +1,4 @@
-import type { AssetWarranty, CustomCollection, InventoryItem, MaintenanceFrequency, MaintenanceTask, Room } from '../types';
+import type { AssetWarranty, CustomCollection, InventoryItem, MaintenanceFrequency, MaintenanceTask, MaintenanceType, Room } from '../types';
 
 export function formatDateIT(dateStr?: string): string {
   if (!dateStr) return '—';
@@ -98,6 +98,11 @@ export const FREQUENCY_LABELS: Record<MaintenanceFrequency, string> = {
   semestrale: 'Semestrale',
   annuale: 'Annuale',
   biennale: 'Biennale',
+};
+
+export const MAINTENANCE_TYPE_LABELS: Record<MaintenanceType, string> = {
+  ordinaria: 'Ordinaria',
+  straordinaria: 'Straordinaria',
 };
 
 export function isSafeHref(url?: string): boolean {

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Lock, Mail, Moon, ShieldCheck, Sun } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Archive, ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Lock, Mail, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { api } from '../lib/api';
 import type { UserPublic } from '../types';
 import { HomeDeckLogo } from './ui/HomeDeckLogo';
@@ -10,6 +10,7 @@ interface AuthScreenProps {
   passwordResetEnabled?: boolean;
   initialResetToken?: string | null;
   onResetTokenConsumed?: () => void;
+  onBackupRestored?: (hasUsers: boolean) => void;
   onToggleTheme: () => void;
   onAuthenticated: (user: UserPublic) => void;
 }
@@ -22,6 +23,7 @@ export function AuthScreen({
   passwordResetEnabled = false,
   initialResetToken = null,
   onResetTokenConsumed,
+  onBackupRestored,
   onToggleTheme,
   onAuthenticated,
 }: AuthScreenProps) {
@@ -38,8 +40,29 @@ export function AuthScreen({
   const [resetToken, setResetToken] = useState(initialResetToken || '');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [restoringBackup, setRestoringBackup] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
+
+  const handleInitialRestore = async (file?: File) => {
+    if (!file) return;
+    setError(null);
+    setNotice(null);
+    setRestoringBackup(true);
+    try {
+      const res = await api.restoreInitialBackup(file);
+      if (res.hasUsers) {
+        setView('login');
+      }
+      setNotice(res.message);
+      onBackupRestored?.(res.hasUsers);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ripristino backup non riuscito');
+    } finally {
+      setRestoringBackup(false);
+    }
+  };
 
   useEffect(() => {
     if (mode === 'setup') {
@@ -373,11 +396,36 @@ export function AuthScreen({
 
             <button
               type="submit"
-              disabled={submitting || (view === 'forgot' && !passwordResetEnabled)}
+              disabled={submitting || restoringBackup || (view === 'forgot' && !passwordResetEnabled)}
               className="w-full py-2.5 px-4 text-sm font-medium ui-accent-btn rounded-lg transition-opacity disabled:opacity-60"
             >
               {submitLabel}
             </button>
+
+            {view === 'setup' && (
+              <div className="pt-3 mt-1 border-t ui-border flex flex-col items-center gap-2">
+                <p className="text-xs ui-subtle">Stai migrando da un’altra installazione?</p>
+                <input
+                  ref={backupInputRef}
+                  type="file"
+                  accept=".tar.gz,.tgz,application/gzip,application/x-gzip"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleInitialRestore(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={restoringBackup || submitting}
+                  onClick={() => backupInputRef.current?.click()}
+                  className="w-full py-2 px-4 text-xs font-medium ui-ink ui-surface-muted border ui-border hover:opacity-90 rounded-lg inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                >
+                  {restoringBackup ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Archive className="w-3.5 h-3.5" />}
+                  {restoringBackup ? 'Ripristino archivio in corso...' : 'Ripristina da backup completo (.tar.gz)'}
+                </button>
+              </div>
+            )}
 
             {(view === 'forgot' || view === 'reset') && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">

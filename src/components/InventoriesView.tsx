@@ -6,11 +6,14 @@ import {
   ImagePlus,
   Pencil,
   Plus,
+  ScanBarcode,
   Search,
   Settings2,
   Trash2,
 } from 'lucide-react';
 import type {
+  CatalogLookupKind,
+  CatalogLookupResult,
   CustomCollection,
   CustomField,
   DimoraDatabase,
@@ -22,6 +25,7 @@ import { exportCollectionToCSV, formatCurrency, formatDateIT, isSafeHref } from 
 import { Modal } from './ui/Modal';
 import { EmptyState } from './ui/EmptyState';
 import { COLLECTION_ICONS, CollectionIcon } from './ui/CollectionIcon';
+import { BarcodeScannerModal } from './BarcodeScannerModal';
 
 interface InventoriesViewProps {
   db: DimoraDatabase;
@@ -49,6 +53,122 @@ function sanitizeFieldKey(raw: string): string {
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
   return cleaned || `campo_${Date.now().toString(36)}`;
+}
+
+function inferDefaultLookupKind(col?: CustomCollection): CatalogLookupKind {
+  if (!col) return 'auto';
+  const hay = `${col.name} ${col.description}`.toLowerCase();
+  if (col.icon === 'BookOpen' || /\b(libr[oi]|fumett|roman|sagg|biblioteca)\b/.test(hay)) {
+    return 'book';
+  }
+  if (col.icon === 'Disc3' || col.icon === 'Music' || /\b(vinil|cd|disc[oi]|musica|album|lp)\b/.test(hay)) {
+    return 'music';
+  }
+  return 'auto';
+}
+
+function matchSelectOption(options: string[] | undefined, value: string): string {
+  if (!options || options.length === 0) return value;
+  const low = value.toLowerCase();
+  const exact = options.find((o) => o.toLowerCase() === low);
+  if (exact) return exact;
+  const partial = options.find((o) => o.toLowerCase().includes(low) || low.includes(o.toLowerCase()));
+  return partial || '';
+}
+
+function mapCatalogResultToFields(
+  result: CatalogLookupResult,
+  col: CustomCollection,
+): { name: string; fields: Record<string, string | number | boolean>; extraNotes: string } {
+  const fields: Record<string, string | number | boolean> = {};
+  const mappedKeys = new Set<string>();
+
+  for (const f of col.fields) {
+    const token = `${f.key} ${f.label}`.toLowerCase();
+    let candidate: string | number | undefined;
+    let sourceKey = '';
+
+    if (/\b(isbn|barcode|ean|upc|codice_?a_?barre)\b/.test(token) && result.barcode) {
+      candidate = result.barcode;
+      sourceKey = 'barcode';
+    } else if (/\b(autore|author|artista|artist|band|musicista|gruppo)\b/.test(token) && result.author) {
+      candidate = result.author;
+      sourceKey = 'author';
+    } else if (/\b(editore|publisher|etichetta|label|casa_?editrice)\b/.test(token) && result.publisher) {
+      candidate = result.publisher;
+      sourceKey = 'publisher';
+    } else if (/\b(anno|year|pubblicazione|edizione)\b/.test(token) && result.year) {
+      candidate = f.type === 'number' ? Number(result.year) : f.type === 'date' ? `${result.year}-01-01` : result.year;
+      sourceKey = 'year';
+    } else if (/\b(pagine|pages|n_?pag)\b/.test(token) && result.pages) {
+      candidate = f.type === 'number' ? result.pages : String(result.pages);
+      sourceKey = 'pages';
+    } else if (/\b(formato|supporto|format|media)\b/.test(token) && result.format) {
+      candidate = f.type === 'select' ? matchSelectOption(f.options, result.format) : result.format;
+      sourceKey = 'format';
+    } else if (/\b(genere|genre|categoria)\b/.test(token) && result.genre) {
+      candidate = f.type === 'select' ? matchSelectOption(f.options, result.genre) : result.genre;
+      sourceKey = 'genre';
+    } else if (/\b(catalogo|catalog|cat_?num)\b/.test(token) && result.catalogNumber) {
+      candidate = result.catalogNumber;
+      sourceKey = 'catalogNumber';
+    } else if (/\b(stato|condizione)\b/.test(token) && f.type === 'select' && f.options?.[0]) {
+      fields[f.key] = f.options[0];
+      continue;
+    }
+
+    if (candidate !== undefined && candidate !== '') {
+      fields[f.key] = candidate;
+      if (sourceKey) mappedKeys.add(sourceKey);
+    } else {
+      fields[f.key] = f.type === 'boolean' ? false : f.type === 'select' ? f.options?.[0] || '' : '';
+    }
+  }
+
+  const name =
+    result.kind === 'music' && result.author && !mappedKeys.has('author')
+      ? `${result.author} – ${result.title}`
+      : result.subtitle
+        ? `${result.title} — ${result.subtitle}`
+        : result.title;
+
+  const extraParts: string[] = [];
+  if (result.author && !mappedKeys.has('author') && result.kind === 'book') {
+    extraParts.push(`Autore: ${result.author}`);
+  }
+  if (result.publisher && !mappedKeys.has('publisher')) {
+    extraParts.push(`${result.kind === 'music' ? 'Etichetta' : 'Editore'}: ${result.publisher}`);
+  }
+  if (result.year && !mappedKeys.has('year')) {
+    extraParts.push(`Anno: ${result.year}`);
+  }
+  if (result.format && !mappedKeys.has('format')) {
+    extraParts.push(`Formato: ${result.format}`);
+  }
+  if (result.pages && !mappedKeys.has('pages')) {
+    extraParts.push(`Pagine: ${result.pages}`);
+  }
+  if (result.barcode && !mappedKeys.has('barcode')) {
+    extraParts.push(`${result.kind === 'book' ? 'ISBN' : 'EAN/UPC'}: ${result.barcode}`);
+  }
+  if (result.catalogNumber && !mappedKeys.has('catalogNumber')) {
+    extraParts.push(`Cat.: ${result.catalogNumber}`);
+  }
+  if (result.country) {
+    extraParts.push(`Paese: ${result.country}`);
+  }
+  if (result.trackCount) {
+    extraParts.push(`Tracce: ${result.trackCount}`);
+  }
+  if (result.genre && !mappedKeys.has('genre')) {
+    extraParts.push(`Genere: ${result.genre}`);
+  }
+
+  return {
+    name: name.slice(0, 180),
+    fields,
+    extraNotes: extraParts.join(' · '),
+  };
 }
 
 export function InventoriesView({
@@ -85,9 +205,14 @@ export function InventoriesView({
     fields: [],
   });
 
+  // Barcode scanner modal
+  const [scannerOpen, setScannerOpen] = useState(false);
+
   // Item modal
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
+  const [itemImagePending, setItemImagePending] = useState<File | null>(null);
+  const [itemImageRemoved, setItemImageRemoved] = useState(false);
   const [itemForm, setItemForm] = useState<{
     name: string;
     roomId: string;
@@ -97,6 +222,7 @@ export function InventoriesView({
     valueEur: string;
     purchaseDate: string;
     notes: string;
+    imageUrl?: string;
     documentIds: string[];
     fields: Record<string, string | number | boolean>;
   }>({
@@ -108,6 +234,7 @@ export function InventoriesView({
     valueEur: '',
     purchaseDate: '',
     notes: '',
+    imageUrl: undefined,
     documentIds: [],
     fields: {},
   });
@@ -326,6 +453,8 @@ export function InventoriesView({
   const openNewItemModal = () => {
     if (!currentCol) return;
     setEditingItem(null);
+    setItemImagePending(null);
+    setItemImageRemoved(false);
     const initialFields: Record<string, string | number | boolean> = {};
     for (const f of currentCol.fields) {
       initialFields[f.key] = f.type === 'boolean' ? false : f.type === 'select' ? f.options?.[0] || '' : '';
@@ -339,14 +468,41 @@ export function InventoriesView({
       valueEur: '',
       purchaseDate: '',
       notes: '',
+      imageUrl: undefined,
       documentIds: [],
       fields: initialFields,
     });
     setItemModalOpen(true);
   };
 
+  const handleBarcodeResultSelected = (result: CatalogLookupResult, localCoverUrl?: string) => {
+    if (!currentCol) return;
+    const mapped = mapCatalogResultToFields(result, currentCol);
+    setEditingItem(null);
+    setItemImagePending(null);
+    setItemImageRemoved(false);
+    setItemForm({
+      name: mapped.name,
+      roomId: roomFilter || '',
+      storageContainerId: '',
+      storagePosition: '',
+      quantity: '1',
+      valueEur: '',
+      purchaseDate: '',
+      notes: mapped.extraNotes,
+      imageUrl: localCoverUrl,
+      documentIds: [],
+      fields: mapped.fields,
+    });
+    setScannerOpen(false);
+    setItemModalOpen(true);
+    onToast(`Dati importati da ${result.source}: verifica e salva`);
+  };
+
   const openEditItemModal = (item: InventoryItem) => {
     setEditingItem(item);
+    setItemImagePending(null);
+    setItemImageRemoved(false);
     setItemForm({
       name: item.name,
       roomId: item.roomId || '',
@@ -356,6 +512,7 @@ export function InventoriesView({
       valueEur: item.valueEur !== undefined ? String(item.valueEur) : '',
       purchaseDate: item.purchaseDate || '',
       notes: item.notes || '',
+      imageUrl: item.imageUrl,
       documentIds: item.documentIds || [],
       fields: { ...item.fields },
     });
@@ -379,7 +536,7 @@ export function InventoriesView({
     }
 
     try {
-      const payload = {
+      const basePayload = {
         collectionId: currentCol.id,
         name: itemForm.name.trim(),
         roomId: itemForm.roomId || undefined,
@@ -392,13 +549,29 @@ export function InventoriesView({
         documentIds: itemForm.documentIds,
         fields: normalizedFields,
       };
+      let savedId: string;
       if (editingItem) {
-        await api.updateItem(editingItem.id, payload);
+        await api.updateItem(editingItem.id, {
+          ...basePayload,
+          imageUrl: itemImageRemoved ? null : itemForm.imageUrl,
+        });
+        savedId = editingItem.id;
         onToast('Elemento aggiornato');
       } else {
-        await api.createItem(payload);
+        const created = await api.createItem({
+          ...basePayload,
+          imageUrl: itemImageRemoved ? undefined : itemForm.imageUrl,
+        });
+        savedId = created.id;
         onToast('Elemento aggiunto all’inventario');
       }
+      if (itemImagePending) {
+        const fd = new FormData();
+        fd.append('image', itemImagePending);
+        await api.uploadItemImage(savedId, fd);
+      }
+      setItemImagePending(null);
+      setItemImageRemoved(false);
       await onRefresh();
       setItemModalOpen(false);
     } catch (err) {
@@ -556,6 +729,14 @@ export function InventoriesView({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setScannerOpen(true)}
+                    className="px-3 py-2 text-xs font-medium ui-muted border ui-border ui-row-hover rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <ScanBarcode className="w-3.5 h-3.5" />
+                    Scansiona barcode
+                  </button>
+                  <button
+                    type="button"
                     onClick={openNewItemModal}
                     className="px-4 py-2 text-xs font-medium ui-accent-btn rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
@@ -645,29 +826,41 @@ export function InventoriesView({
                   <tbody className="divide-y ui-divider">
                     {filteredItems.map((item) => (
                       <tr key={item.id} className="hover:ui-surface-muted transition-colors">
-                        <td className="py-3 px-4 min-w-[200px]">
-                          <p className="text-sm font-medium ui-ink">{item.name}</p>
-                          {(item.valueEur !== undefined || (item.documentIds && item.documentIds.length > 0)) && (
-                            <div className="mt-0.5 text-xs ui-subtle flex flex-wrap items-center gap-2 tabular-nums">
-                              {item.valueEur !== undefined && <span>{formatCurrency(item.valueEur, db.settings.currency)}</span>}
-                              {item.documentIds?.map((docId) => {
-                                const doc = docMap.get(docId);
-                                if (!doc || !isSafeHref(doc.url)) return null;
-                                return (
-                                  <a
-                                    key={doc.id}
-                                    href={doc.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 ui-accent-text hover:underline"
-                                  >
-                                    <FileText className="w-3 h-3" />
-                                    {doc.title}
-                                  </a>
-                                );
-                              })}
+                        <td className="py-3 px-4 min-w-[220px]">
+                          <div className="flex items-start gap-3">
+                            {item.imageUrl && isSafeHref(item.imageUrl) && (
+                              <img
+                                src={item.imageUrl}
+                                alt={item.name}
+                                referrerPolicy="no-referrer"
+                                className="w-9 h-12 rounded object-cover border ui-border shrink-0 ui-surface-muted"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium ui-ink">{item.name}</p>
+                              {(item.valueEur !== undefined || (item.documentIds && item.documentIds.length > 0)) && (
+                                <div className="mt-0.5 text-xs ui-subtle flex flex-wrap items-center gap-2 tabular-nums">
+                                  {item.valueEur !== undefined && <span>{formatCurrency(item.valueEur, db.settings.currency)}</span>}
+                                  {item.documentIds?.map((docId) => {
+                                    const doc = docMap.get(docId);
+                                    if (!doc || !isSafeHref(doc.url)) return null;
+                                    return (
+                                      <a
+                                        key={doc.id}
+                                        href={doc.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 ui-accent-text hover:underline"
+                                      >
+                                        <FileText className="w-3 h-3" />
+                                        {doc.title}
+                                      </a>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             </div>
-                          )}
+                          </div>
                         </td>
 
                         {visibleFields.map((f) => {
@@ -1233,6 +1426,42 @@ export function InventoriesView({
               </div>
             )}
 
+            <div className="border-t ui-border pt-4">
+              <label className="block text-xs font-medium ui-muted mb-1.5">Copertina / immagine elemento (opzionale)</label>
+              <div className="flex flex-wrap items-center gap-3">
+                {!itemImageRemoved && !itemImagePending && itemForm.imageUrl && isSafeHref(itemForm.imageUrl) && (
+                  <img
+                    src={itemForm.imageUrl}
+                    alt={itemForm.name || 'Copertina'}
+                    referrerPolicy="no-referrer"
+                    className="w-10 h-14 rounded object-cover border ui-border ui-surface-muted shrink-0"
+                  />
+                )}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] || null;
+                    setItemImagePending(picked);
+                    if (picked) setItemImageRemoved(false);
+                  }}
+                  className="text-xs ui-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-[var(--accent-soft)] file:text-[var(--accent-ink)]"
+                />
+                {(itemImagePending || (itemForm.imageUrl && !itemImageRemoved)) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setItemImagePending(null);
+                      setItemImageRemoved(true);
+                    }}
+                    className="text-xs ui-danger hover:underline"
+                  >
+                    Rimuovi immagine
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-medium ui-muted mb-1">Note</label>
               <textarea
@@ -1260,6 +1489,17 @@ export function InventoriesView({
             </div>
           </form>
         </Modal>
+      )}
+
+      {currentCol && (
+        <BarcodeScannerModal
+          open={scannerOpen}
+          collectionName={currentCol.name}
+          defaultKind={inferDefaultLookupKind(currentCol)}
+          onClose={() => setScannerOpen(false)}
+          onSelect={handleBarcodeResultSelected}
+          onToast={onToast}
+        />
       )}
 
       {/* Delete Collection Confirmation Modal */}

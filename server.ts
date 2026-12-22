@@ -15,7 +15,20 @@ import {
   setAuthCookie,
   type StoredUser,
 } from './server/auth.ts';
-import { NotificationStore, buildDigestDetails } from './server/notifications.ts';
+import { NotificationStore, buildDigestDetails, type StoredNotificationConfig } from './server/notifications.ts';
+import {
+  MAX_BACKUP_UPLOAD_BYTES,
+  createFullBackupArchive,
+  extractAndValidateBackupArchive,
+} from './server/backup.ts';
+import { VaultStore, isValidStoredVaultFile, type StoredVaultFile } from './server/vault.ts';
+import {
+  downloadAndSaveCoverImage,
+  isLookupRateLimited,
+  lookupByBarcode,
+  recordLookupRequest,
+  searchCatalogByText,
+} from './server/catalogLookup.ts';
 import type { DimoraDatabase, MaintenanceFrequency, StorageStats } from './src/types.ts';
 
 const notificationInputSchema = z.object({
@@ -144,11 +157,16 @@ function getStorageStats(): StorageStats {
       // skip vanished files
     }
   }
+  const vaultPath = path.join(DATA_DIR, 'vault.json');
+  const vaultExists = fs.existsSync(vaultPath);
+  const vaultSizeBytes = vaultExists ? fs.statSync(vaultPath).size : 0;
   return {
     dataDir: DATA_DIR,
     dbSizeBytes,
     uploadsCount,
     uploadsSizeBytes,
+    vaultExists,
+    vaultSizeBytes,
   };
 }
 
@@ -267,7 +285,7 @@ const itemInputSchema = z.object({
   valueEur: z.number().nonnegative().max(10000000).optional(),
   purchaseDate: z.string().max(20).optional(),
   notes: z.string().max(2000).optional(),
-  imageUrl: safeUrlSchema.optional(),
+  imageUrl: safeUrlSchema.nullable().optional(),
   documentIds: z.array(z.string().max(80)).max(30).optional(),
   fields: z.record(z.string(), z.union([z.string().max(500), z.number(), z.boolean()])).default({}),
 });
@@ -291,12 +309,14 @@ const assetInputSchema = z.object({
 const taskInputSchema = z.object({
   title: z.string().min(1).max(180),
   description: z.string().max(1000).optional(),
+  maintenanceType: z.enum(['ordinaria', 'straordinaria']).optional(),
   frequency: z.enum(['una-tantum', 'mensile', 'trimestrale', 'semestrale', 'annuale', 'biennale']),
   nextDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   lastCompletedDate: z.string().max(20).optional(),
-  assetId: z.string().max(80).optional(),
-  roomId: z.string().max(80).optional(),
-  maintainerId: z.string().max(80).optional(),
+  systemId: z.string().max(80).nullable().optional(),
+  assetId: z.string().max(80).nullable().optional(),
+  roomId: z.string().max(80).nullable().optional(),
+  maintainerId: z.string().max(80).nullable().optional(),
   estimatedCostEur: z.number().nonnegative().max(1000000).optional(),
   priority: z.enum(['bassa', 'media', 'alta']).default('media'),
 });
@@ -548,6 +568,34 @@ const backupDatabaseSchema = z.object({
   contracts: z.array(z.any()).optional(),
 });
 
+const backupUsersSchema = z
+  .array(
+    z.object({
+      id: z.string().min(1).max(80),
+      name: z.string().min(1).max(100),
+      lastName: z.string().max(100).optional(),
+      email: z.string().email().max(160),
+      role: z.enum(['admin', 'member']),
+      passwordHash: z.string().regex(/^scrypt\$[a-f0-9]+\$[a-f0-9]+$/i),
+      createdAt: z.string().min(1).max(80),
+    }),
+  )
+  .min(1);
+
+const uploadBackup = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_BACKUP_UPLOAD_BYTES },
+  fileFilter: (_req, file, cb) => {
+    const lower = (file.originalname || '').toLowerCase();
+    const okExt = lower.endsWith('.tar.gz') || lower.endsWith('.tgz') || lower.endsWith('.gz');
+    if (!okExt) {
+      cb(new Error('Carica un file archivio completo (.tar.gz) esportato da Home Deck.'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
 // Configure multer disk storage with UUID names & MIME allowlist
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
@@ -605,6 +653,7 @@ function isFileStillReferenced(db: DimoraDatabase, fileName: string): boolean {
   if (db.documents.some((d) => d.fileName === fileName)) return true;
   if (db.floorPlans.some((p) => p.isUploadedFile && p.imageUrl === targetUrl)) return true;
   if (db.collections.some((c) => c.coverImageUrl === targetUrl)) return true;
+  if (db.items.some((i) => i.imageUrl === targetUrl)) return true;
   if (db.storageContainers.some((s) => s.imageUrl === targetUrl)) return true;
   if (db.vehicles.some((v) => v.imageUrl === targetUrl)) return true;
   if (db.systems.some((sys) => (sys.photos || []).some((p) => p.imageUrl === targetUrl))) return true;
@@ -625,6 +674,7 @@ async function startServer() {
   let db = loadDatabase();
   const authStore = new AuthStore(DATA_DIR);
   const notificationStore = new NotificationStore(DATA_DIR);
+  const vaultStore = new VaultStore(DATA_DIR);
 
   function formatUserFullName(user?: { name: string; lastName?: string }): string {
     if (!user) return '';
@@ -751,6 +801,182 @@ async function startServer() {
     }
   });
 
+  function applyFullBackupBuffer(gzBuffer: Buffer): {
+    restoredUploads: number;
+    restoredUsers: boolean;
+    restoredNotifications: boolean;
+    restoredVault: boolean;
+  } {
+    const extracted = extractAndValidateBackupArchive(gzBuffer);
+
+    let parsedDbJson: unknown;
+    try {
+      parsedDbJson = JSON.parse(extracted.dbRaw.toString('utf-8'));
+    } catch {
+      throw new Error('File db.json nel backup non leggibile.');
+    }
+    const dbParsed = backupDatabaseSchema.safeParse(parsedDbJson);
+    if (!dbParsed.success) {
+      throw new Error('Struttura db.json nel backup non valida o incompatibile.');
+    }
+
+    let validatedUsers: StoredUser[] | null = null;
+    if (extracted.usersRaw) {
+      let parsedUsersJson: unknown;
+      try {
+        parsedUsersJson = JSON.parse(extracted.usersRaw.toString('utf-8'));
+      } catch {
+        throw new Error('File users.json nel backup non leggibile.');
+      }
+      const usersParsed = backupUsersSchema.safeParse(parsedUsersJson);
+      if (!usersParsed.success) {
+        throw new Error('File users.json nel backup non valido.');
+      }
+      validatedUsers = usersParsed.data;
+    }
+
+    let validatedNotifications: Partial<StoredNotificationConfig> | null = null;
+    if (extracted.notificationsRaw) {
+      try {
+        const parsedNotif = JSON.parse(extracted.notificationsRaw.toString('utf-8'));
+        const notifParsed = notificationInputSchema
+          .extend({
+            lastDigestDate: z.string().max(20).optional(),
+            lastSentAt: z.string().max(60).optional(),
+            lastSentStatus: z.enum(['ok', 'error']).optional(),
+            lastSentMessage: z.string().max(300).optional(),
+          })
+          .safeParse(parsedNotif);
+        if (notifParsed.success) {
+          validatedNotifications = notifParsed.data;
+        }
+      } catch {
+        throw new Error('File notifications.json nel backup non leggibile.');
+      }
+    }
+
+    let validatedVault: StoredVaultFile | null = null;
+    if (extracted.vaultRaw) {
+      try {
+        const parsedVault = JSON.parse(extracted.vaultRaw.toString('utf-8'));
+        if (!isValidStoredVaultFile(parsedVault)) {
+          throw new Error('File vault.json nel backup non valido o corrotto.');
+        }
+        validatedVault = parsedVault;
+      } catch (err) {
+        throw new Error(
+          err instanceof Error && err.message.includes('vault.json')
+            ? err.message
+            : 'File vault.json nel backup non leggibile.',
+        );
+      }
+    }
+
+    // Write uploads into a staging directory inside DATA_DIR, then swap cleanly
+    ensureDataDirs();
+    const stagingDir = path.join(DATA_DIR, `.uploads-restore-${crypto.randomBytes(6).toString('hex')}`);
+    const previousDir = path.join(DATA_DIR, `.uploads-prev-${crypto.randomBytes(6).toString('hex')}`);
+    fs.mkdirSync(stagingDir, { recursive: true });
+    try {
+      for (const file of extracted.uploads) {
+        const safeName = path.basename(file.fileName);
+        if (safeName !== file.fileName) {
+          throw new Error('Nome allegato non sicuro nel backup.');
+        }
+        const dest = path.resolve(stagingDir, safeName);
+        if (!dest.startsWith(stagingDir + path.sep)) {
+          throw new Error('Percorso allegato non consentito nel backup.');
+        }
+        fs.writeFileSync(dest, file.data, { mode: 0o644 });
+      }
+
+      if (fs.existsSync(UPLOADS_DIR)) {
+        fs.renameSync(UPLOADS_DIR, previousDir);
+      }
+      try {
+        fs.renameSync(stagingDir, UPLOADS_DIR);
+      } catch (err) {
+        if (fs.existsSync(previousDir) && !fs.existsSync(UPLOADS_DIR)) {
+          fs.renameSync(previousDir, UPLOADS_DIR);
+        }
+        throw err;
+      }
+      if (fs.existsSync(previousDir)) {
+        fs.rmSync(previousDir, { recursive: true, force: true });
+      }
+    } catch (err) {
+      if (fs.existsSync(stagingDir)) {
+        fs.rmSync(stagingDir, { recursive: true, force: true });
+      }
+      throw err;
+    }
+
+    if (validatedUsers) {
+      authStore.replaceUsersFromBackup(validatedUsers);
+    }
+    if (validatedNotifications) {
+      notificationStore.replaceConfigFromBackup(validatedNotifications);
+    }
+    if (validatedVault) {
+      vaultStore.replaceFromBackup(validatedVault);
+    }
+
+    db = {
+      ...(dbParsed.data as DimoraDatabase),
+      storageContainers: Array.isArray(dbParsed.data.storageContainers)
+        ? dbParsed.data.storageContainers
+        : [],
+      vehicles: Array.isArray(dbParsed.data.vehicles) ? dbParsed.data.vehicles : [],
+      systems: Array.isArray(dbParsed.data.systems) ? dbParsed.data.systems : [],
+      contracts: Array.isArray(dbParsed.data.contracts) ? dbParsed.data.contracts : [],
+    };
+    syncOwnerNamesFromIds();
+    saveDatabase(db);
+
+    return {
+      restoredUploads: extracted.uploads.length,
+      restoredUsers: Boolean(validatedUsers),
+      restoredNotifications: Boolean(validatedNotifications),
+      restoredVault: Boolean(validatedVault),
+    };
+  }
+
+  // Initial clean-install restore (ONLY allowed before the first admin account is created)
+  app.post('/api/backup/restore-initial', uploadBackup.single('file'), (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (authStore.isPasswordResetRateLimited(ipKey)) {
+      res.status(429).json({ error: 'Troppi tentativi ravvicinati. Riprova tra qualche minuto.' });
+      return;
+    }
+    if (!authStore.needsSetup()) {
+      res.status(403).json({
+        error: 'Il ripristino iniziale è disponibile solo su un’installazione pulita. Accedi come amministratore per ripristinare da Docker e backup.',
+      });
+      return;
+    }
+    if (!req.file || !req.file.buffer) {
+      res.status(400).json({ error: 'Seleziona un file di backup completo (.tar.gz).' });
+      return;
+    }
+    authStore.recordPasswordResetRequest(ipKey);
+    try {
+      const result = applyFullBackupBuffer(req.file.buffer);
+      clearAuthCookie(req, res);
+      res.json({
+        ok: true,
+        hasUsers: !authStore.needsSetup(),
+        ...result,
+        message: !authStore.needsSetup()
+          ? 'Backup completo ripristinato. Ora puoi accedere con le tue solite credenziali.'
+          : 'Dati e file ripristinati. Ora crea il primo account amministratore per completare.',
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Ripristino del backup non riuscito.',
+      });
+    }
+  });
+
   app.post('/api/auth/login', (req, res) => {
     const ipKey = req.ip || 'unknown';
     if (authStore.isRateLimited(ipKey)) {
@@ -777,6 +1003,7 @@ async function startServer() {
   app.post('/api/auth/logout', (req, res) => {
     const { token } = extractSessionToken(req);
     if (token) {
+      vaultStore.lockSession(token);
       authStore.revokeSession(token);
     }
     clearAuthCookie(req, res);
@@ -948,6 +1175,7 @@ async function startServer() {
     }
     try {
       authStore.updateUser(user.id, { password: parsed.data.newPassword });
+      vaultStore.lockUserSessions(user.id);
       // Issue a fresh token for the current device so the user stays signed in
       const nextToken = authStore.createSession(user.id);
       setAuthCookie(req, res, nextToken);
@@ -1275,6 +1503,9 @@ async function startServer() {
         p.roomId && roomIds.has(p.roomId) ? { ...p, roomId: undefined } : p,
       ),
     }));
+    for (const rid of roomIds) {
+      vaultStore.clearRoomReferences(rid);
+    }
   }
 
   app.delete('/api/floor-plans/:id', (req, res) => {
@@ -1552,7 +1783,8 @@ async function startServer() {
   app.delete('/api/collections/:id', (req, res) => {
     const colId = req.params.id;
     const removed = db.collections.find((c) => c.id === colId);
-    const removedItemIds = new Set(db.items.filter((i) => i.collectionId === colId).map((i) => i.id));
+    const removedItems = db.items.filter((i) => i.collectionId === colId);
+    const removedItemIds = new Set(removedItems.map((i) => i.id));
     db.collections = db.collections.filter((c) => c.id !== colId);
     db.items = db.items.filter((i) => i.collectionId !== colId);
     if (removedItemIds.size > 0) {
@@ -1562,6 +1794,10 @@ async function startServer() {
     }
     const prevFile = extractUploadedFileName(removed?.coverImageUrl);
     if (prevFile) cleanupOrphanFile(db, prevFile);
+    for (const item of removedItems) {
+      const itemImg = extractUploadedFileName(item.imageUrl);
+      if (itemImg) cleanupOrphanFile(db, itemImg);
+    }
     saveDatabase(db);
     res.json({ ok: true, storage: getStorageStats() });
   });
@@ -1574,9 +1810,11 @@ async function startServer() {
       return;
     }
     const now = new Date().toISOString();
+    const { imageUrl, ...rest } = parsed.data;
     const item = {
       id: newId('item'),
-      ...parsed.data,
+      ...rest,
+      imageUrl: imageUrl || undefined,
       createdAt: now,
       updatedAt: now,
     };
@@ -1596,21 +1834,122 @@ async function startServer() {
       res.status(400).json({ error: 'Dati aggiornamento elemento non validi' });
       return;
     }
+    const prev = db.items[idx];
+    const prevImg = extractUploadedFileName(prev.imageUrl);
+    const { imageUrl, ...rest } = parsed.data;
     db.items[idx] = {
-      ...db.items[idx],
-      ...parsed.data,
+      ...prev,
+      ...rest,
+      imageUrl: imageUrl === null ? undefined : imageUrl !== undefined ? imageUrl || undefined : prev.imageUrl,
       updatedAt: new Date().toISOString(),
     };
+    if (prevImg && db.items[idx].imageUrl !== prev.imageUrl) {
+      cleanupOrphanFile(db, prevImg);
+    }
     saveDatabase(db);
     res.json(db.items[idx]);
   });
 
+  app.post('/api/items/:id/image', uploadImage.single('image'), (req, res) => {
+    const item = db.items.find((i) => i.id === req.params.id);
+    if (!item) {
+      if (req.file) fs.unlinkSync(req.file.path);
+      res.status(404).json({ error: 'Elemento non trovato' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Seleziona un’immagine valida (JPG, PNG, WebP o GIF).' });
+      return;
+    }
+    const prevFile = extractUploadedFileName(item.imageUrl);
+    item.imageUrl = `/api/files/${encodeURIComponent(req.file.filename)}`;
+    item.updatedAt = new Date().toISOString();
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json(item);
+  });
+
+  app.delete('/api/items/:id/image', (req, res) => {
+    const item = db.items.find((i) => i.id === req.params.id);
+    if (!item) {
+      res.status(404).json({ error: 'Elemento non trovato' });
+      return;
+    }
+    const prevFile = extractUploadedFileName(item.imageUrl);
+    delete item.imageUrl;
+    item.updatedAt = new Date().toISOString();
+    if (prevFile) cleanupOrphanFile(db, prevFile);
+    saveDatabase(db);
+    res.json(item);
+  });
+
   app.delete('/api/items/:id', (req, res) => {
     const itemId = req.params.id;
+    const removed = db.items.find((i) => i.id === itemId);
     db.items = db.items.filter((i) => i.id !== itemId);
     db.documents = db.documents.map((d) => (d.itemId === itemId ? { ...d, itemId: undefined } : d));
+    const prevImg = extractUploadedFileName(removed?.imageUrl);
+    if (prevImg) cleanupOrphanFile(db, prevImg);
     saveDatabase(db);
     res.json({ ok: true });
+  });
+
+  // Keyless barcode & catalog lookup (Open Library + MusicBrainz + Cover Art Archive)
+  app.get('/api/lookup/barcode/:code', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipKey = req.ip || 'unknown';
+    if (isLookupRateLimited(ipKey)) {
+      res.status(429).json({ error: 'Troppe ricerche ravvicinate. Attendi qualche secondo.' });
+      return;
+    }
+    const kindRaw = typeof req.query.kind === 'string' ? req.query.kind : 'auto';
+    const kind = kindRaw === 'book' || kindRaw === 'music' ? kindRaw : 'auto';
+    recordLookupRequest(ipKey);
+    try {
+      const result = await lookupByBarcode(req.params.code, kind);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Codice a barre non valido.' });
+    }
+  });
+
+  app.get('/api/lookup/search', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipKey = req.ip || 'unknown';
+    if (isLookupRateLimited(ipKey)) {
+      res.status(429).json({ error: 'Troppe ricerche ravvicinate. Attendi qualche secondo.' });
+      return;
+    }
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const kind = req.query.kind === 'music' ? 'music' : 'book';
+    recordLookupRequest(ipKey);
+    try {
+      const results = await searchCatalogByText(q, kind);
+      res.json({ results });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Parametri ricerca non validi.' });
+    }
+  });
+
+  app.post('/api/lookup/save-cover', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipKey = req.ip || 'unknown';
+    if (isLookupRateLimited(ipKey)) {
+      res.status(429).json({ error: 'Troppe richieste ravvicinate. Attendi qualche secondo.' });
+      return;
+    }
+    const parsed = z.object({ coverUrl: z.string().url().max(600) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'URL copertina non valido.' });
+      return;
+    }
+    recordLookupRequest(ipKey);
+    try {
+      const imageUrl = await downloadAndSaveCoverImage(parsed.data.coverUrl, UPLOADS_DIR);
+      res.json({ imageUrl });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Impossibile salvare la copertina.' });
+    }
   });
 
   // Assets & Warranties
@@ -1687,9 +2026,21 @@ async function startServer() {
       res.status(400).json({ error: 'Dati manutenzione non validi' });
       return;
     }
+    const d = parsed.data;
     const task = {
       id: newId('tsk'),
-      ...parsed.data,
+      title: d.title,
+      description: d.description,
+      maintenanceType: d.maintenanceType || 'ordinaria',
+      frequency: d.frequency,
+      nextDueDate: d.nextDueDate,
+      lastCompletedDate: d.lastCompletedDate,
+      systemId: d.systemId || undefined,
+      assetId: d.assetId || undefined,
+      roomId: d.roomId || undefined,
+      maintainerId: d.maintainerId || undefined,
+      estimatedCostEur: d.estimatedCostEur,
+      priority: d.priority,
       createdAt: new Date().toISOString(),
     };
     db.maintenanceTasks.push(task);
@@ -1708,7 +2059,18 @@ async function startServer() {
       res.status(400).json({ error: 'Dati aggiornamento attività non validi' });
       return;
     }
-    db.maintenanceTasks[idx] = { ...db.maintenanceTasks[idx], ...parsed.data };
+    const curr = db.maintenanceTasks[idx];
+    const d = parsed.data;
+    db.maintenanceTasks[idx] = {
+      ...curr,
+      ...d,
+      maintenanceType: d.maintenanceType ?? curr.maintenanceType ?? 'ordinaria',
+      systemId: d.systemId === null ? undefined : d.systemId !== undefined ? d.systemId || undefined : curr.systemId,
+      assetId: d.assetId === null ? undefined : d.assetId !== undefined ? d.assetId || undefined : curr.assetId,
+      roomId: d.roomId === null ? undefined : d.roomId !== undefined ? d.roomId || undefined : curr.roomId,
+      maintainerId:
+        d.maintainerId === null ? undefined : d.maintainerId !== undefined ? d.maintainerId || undefined : curr.maintainerId,
+    };
     saveDatabase(db);
     res.json(db.maintenanceTasks[idx]);
   });
@@ -1737,6 +2099,8 @@ async function startServer() {
       id: newId('log'),
       taskId: task.id,
       taskTitle: task.title,
+      maintenanceType: task.maintenanceType || 'ordinaria',
+      systemId: task.systemId,
       completedDate,
       costEur: parsed.data.costEur ?? task.estimatedCostEur,
       maintainerName: parsed.data.maintainerName || maintainer?.companyName || 'Fai da te',
@@ -2341,8 +2705,249 @@ async function startServer() {
       const fileName = extractUploadedFileName(photo.imageUrl);
       if (fileName) cleanupOrphanFile(db, fileName);
     }
+    db.maintenanceTasks = db.maintenanceTasks.map((t) =>
+      t.systemId === removed.id ? { ...t, systemId: undefined } : t,
+    );
+    db.maintenanceLogs = db.maintenanceLogs.map((l) =>
+      l.systemId === removed.id ? { ...l, systemId: undefined } : l,
+    );
+    vaultStore.clearSystemReferences(removed.id);
     saveDatabase(db);
     res.json({ ok: true, storage: getStorageStats() });
+  });
+
+  // Encrypted Device Accounts Vault (Master Password, Admin only, never stored in db.json)
+  const vaultCategorySchema = z.enum([
+    'Router / Gateway',
+    'Switch / AP',
+    'Wi-Fi',
+    'Inverter / FV',
+    'Pompa di calore / Caldaia',
+    'Domotica / Hub',
+    'Allarme / Telecamere',
+    'Account cloud / App',
+    'Altro',
+  ]);
+
+  const vaultHostSchema = z
+    .string()
+    .max(300)
+    .refine((v) => {
+      const t = v.trim();
+      if (!t) return true;
+      if (/^javascript:/i.test(t) || /^data:/i.test(t)) return false;
+      return true;
+    }, 'Indirizzo non valido');
+
+  const vaultEntryCreateSchema = z.object({
+    title: z.string().min(1).max(140),
+    category: vaultCategorySchema,
+    systemId: z.string().max(80).optional().or(z.literal('')),
+    roomId: z.string().max(80).optional().or(z.literal('')),
+    hostOrUrl: vaultHostSchema.optional().or(z.literal('')),
+    username: z.string().max(200).optional().or(z.literal('')),
+    ssid: z.string().max(100).optional().or(z.literal('')),
+    wifiSecurity: z.enum(['WPA', 'WEP', 'nopass']).optional(),
+    password: z.string().max(500).optional(),
+    pin: z.string().max(100).optional(),
+    secretNotes: z.string().max(4000).optional(),
+  });
+
+  const vaultEntryUpdateSchema = z.object({
+    title: z.string().min(1).max(140).optional(),
+    category: vaultCategorySchema.optional(),
+    systemId: z.string().max(80).nullable().optional(),
+    roomId: z.string().max(80).nullable().optional(),
+    hostOrUrl: vaultHostSchema.nullable().optional(),
+    username: z.string().max(200).nullable().optional(),
+    ssid: z.string().max(100).nullable().optional(),
+    wifiSecurity: z.enum(['WPA', 'WEP', 'nopass']).optional(),
+    password: z.string().max(500).optional(),
+    clearPassword: z.boolean().optional(),
+    pin: z.string().max(100).optional(),
+    clearPin: z.boolean().optional(),
+    secretNotes: z.string().max(4000).optional(),
+    clearSecretNotes: z.boolean().optional(),
+  });
+
+  app.get('/api/vault/status', requireAdmin, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const initialized = vaultStore.isInitialized();
+    const expiresAt = initialized ? vaultStore.getUnlockExpiry(req.authToken!, req.authUser!.id) : null;
+    const entries = vaultStore.listPublicEntries();
+    res.json({
+      initialized,
+      unlocked: Boolean(expiresAt),
+      expiresAt,
+      entryCount: entries.length,
+      entries,
+    });
+  });
+
+  app.post('/api/vault/setup', requireAdmin, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const parsed = z.object({ masterPassword: z.string().min(10).max(256) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'La Master Password deve avere almeno 10 caratteri.' });
+      return;
+    }
+    try {
+      const expiresAt = vaultStore.initialize(parsed.data.masterPassword, req.authToken!, req.authUser!.id);
+      res.status(201).json({ ok: true, unlocked: true, expiresAt });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Errore inizializzazione cassaforte' });
+    }
+  });
+
+  app.post('/api/vault/unlock', requireAdmin, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipKey = req.ip || 'unknown';
+    if (vaultStore.isUnlockRateLimited(ipKey)) {
+      res.status(429).json({ error: 'Troppi tentativi errati. Riprova tra qualche minuto.' });
+      return;
+    }
+    const parsed = z.object({ masterPassword: z.string().min(1).max(256) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Inserisci la Master Password.' });
+      return;
+    }
+    try {
+      const expiresAt = vaultStore.unlock(parsed.data.masterPassword, req.authToken!, req.authUser!.id);
+      vaultStore.clearUnlockFailures(ipKey);
+      res.json({ ok: true, unlocked: true, expiresAt });
+    } catch (err) {
+      vaultStore.recordUnlockFailure(ipKey);
+      res.status(401).json({ error: err instanceof Error ? err.message : 'Master Password non corretta.' });
+    }
+  });
+
+  app.post('/api/vault/lock', requireAdmin, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    vaultStore.lockSession(req.authToken!);
+    res.json({ ok: true, unlocked: false, expiresAt: null });
+  });
+
+  app.post('/api/vault/change-master-password', requireAdmin, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipKey = req.ip || 'unknown';
+    if (vaultStore.isUnlockRateLimited(ipKey)) {
+      res.status(429).json({ error: 'Troppi tentativi errati. Riprova tra qualche minuto.' });
+      return;
+    }
+    const parsed = z
+      .object({
+        currentPassword: z.string().min(1).max(256),
+        newPassword: z.string().min(10).max(256),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'La nuova Master Password deve avere almeno 10 caratteri.' });
+      return;
+    }
+    try {
+      const expiresAt = vaultStore.changeMasterPassword(
+        parsed.data.currentPassword,
+        parsed.data.newPassword,
+        req.authToken!,
+        req.authUser!.id,
+      );
+      vaultStore.clearUnlockFailures(ipKey);
+      res.json({ ok: true, expiresAt });
+    } catch (err) {
+      vaultStore.recordUnlockFailure(ipKey);
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Errore cambio Master Password.' });
+    }
+  });
+
+  app.post('/api/vault/entries', requireAdmin, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const parsed = vaultEntryCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Controlla i dati inseriti (titolo e categoria obbligatori).' });
+      return;
+    }
+    const systemId = parsed.data.systemId || undefined;
+    if (systemId && !db.systems.some((s) => s.id === systemId)) {
+      res.status(400).json({ error: 'Impianto collegato non trovato.' });
+      return;
+    }
+    const roomId = parsed.data.roomId || undefined;
+    if (roomId && !db.rooms.some((r) => r.id === roomId)) {
+      res.status(400).json({ error: 'Stanza collegata non trovata.' });
+      return;
+    }
+    try {
+      const entry = vaultStore.createEntry(req.authToken!, req.authUser!.id, {
+        ...parsed.data,
+        systemId,
+        roomId,
+      });
+      res.status(201).json({ entry });
+    } catch (err) {
+      res.status(423).json({ error: err instanceof Error ? err.message : 'Cassaforte bloccata.' });
+    }
+  });
+
+  app.put('/api/vault/entries/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const parsed = vaultEntryUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dati account non validi.' });
+      return;
+    }
+    const systemId =
+      parsed.data.systemId === undefined
+        ? undefined
+        : parsed.data.systemId === null || parsed.data.systemId === ''
+          ? null
+          : parsed.data.systemId;
+    if (systemId && !db.systems.some((s) => s.id === systemId)) {
+      res.status(400).json({ error: 'Impianto collegato non trovato.' });
+      return;
+    }
+    const roomId =
+      parsed.data.roomId === undefined
+        ? undefined
+        : parsed.data.roomId === null || parsed.data.roomId === ''
+          ? null
+          : parsed.data.roomId;
+    if (roomId && !db.rooms.some((r) => r.id === roomId)) {
+      res.status(400).json({ error: 'Stanza collegata non trovata.' });
+      return;
+    }
+    try {
+      const entry = vaultStore.updateEntry(req.authToken!, req.authUser!.id, req.params.id, {
+        ...parsed.data,
+        systemId,
+        roomId,
+      });
+      res.json({ entry });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Errore aggiornamento voce.';
+      res.status(/bloccata|Sblocca/i.test(msg) ? 423 : 404).json({ error: msg });
+    }
+  });
+
+  app.post('/api/vault/entries/:id/reveal', requireAdmin, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const result = vaultStore.revealEntry(req.authToken!, req.authUser!.id, req.params.id);
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Impossibile decifrare la voce.';
+      res.status(/bloccata|Sblocca/i.test(msg) ? 423 : 404).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/vault/entries/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      vaultStore.deleteEntry(req.authToken!, req.authUser!.id, req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Impossibile eliminare la voce.';
+      res.status(/bloccata|Sblocca/i.test(msg) ? 423 : 404).json({ error: msg });
+    }
   });
 
   app.post('/api/systems/:id/map-rows', (req, res) => {
@@ -2654,8 +3259,29 @@ async function startServer() {
   app.get('/api/backup/export', requireAdmin, (_req, res) => {
     const dateStamp = todayLocalISO();
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Disposition', `attachment; filename="home-deck-backup-${dateStamp}.json"`);
     res.send(JSON.stringify(db, null, 2));
+  });
+
+  app.get('/api/backup/export-full', requireAdmin, (_req, res) => {
+    try {
+      const dateStamp = todayLocalISO();
+      const { buffer } = createFullBackupArchive({
+        dataDir: DATA_DIR,
+        uploadsDir: UPLOADS_DIR,
+        db,
+      });
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Disposition', `attachment; filename="home-deck-backup-completo-${dateStamp}.tar.gz"`);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.send(buffer);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Impossibile creare il backup completo.',
+      });
+    }
   });
 
   app.post('/api/backup/import', requireAdmin, (req, res) => {
@@ -2678,16 +3304,55 @@ async function startServer() {
     res.json({ db, storage: getStorageStats() });
   });
 
+  app.post('/api/backup/import-full', requireAdmin, uploadBackup.single('file'), (req: AuthenticatedRequest, res) => {
+    if (!req.file || !req.file.buffer) {
+      res.status(400).json({ error: 'Seleziona un archivio di backup completo (.tar.gz).' });
+      return;
+    }
+    const previousEmail = req.authUser?.email.toLowerCase();
+    try {
+      const result = applyFullBackupBuffer(req.file.buffer);
+      let nextToken: string | undefined;
+      let reloginRequired = false;
+
+      if (result.restoredUsers) {
+        const matchingAdmin = previousEmail ? authStore.findByEmail(previousEmail) : undefined;
+        if (matchingAdmin && matchingAdmin.role === 'admin') {
+          nextToken = authStore.createSession(matchingAdmin.id);
+          setAuthCookie(req, res, nextToken);
+        } else {
+          clearAuthCookie(req, res);
+          reloginRequired = true;
+        }
+      }
+
+      res.json({
+        ok: true,
+        ...result,
+        reloginRequired,
+        token: nextToken,
+        storage: getStorageStats(),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Ripristino del backup completo non riuscito.',
+      });
+    }
+  });
+
   // Error handler (including multer upload errors)
-  app.use((err: Error, _req: Request, res: Response, next: NextFunction) => {
+  app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) {
       next(err);
       return;
     }
     const status = err instanceof multer.MulterError ? 400 : 400;
+    const isBackupRoute = req.path.startsWith('/api/backup/');
     const message =
       err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE'
-        ? 'File troppo grande (massimo 25 MB)'
+        ? isBackupRoute
+          ? 'Archivio di backup troppo grande (massimo 200 MB)'
+          : 'File troppo grande (massimo 25 MB)'
         : err.message || 'Errore richiesta';
     res.status(status).json({ error: message });
   });
